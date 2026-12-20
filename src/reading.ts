@@ -1,6 +1,7 @@
 import { MarkdownPostProcessorContext, MarkdownView, Menu, TFile } from 'obsidian';
 import type MarginNotesPlugin from './main';
 import type { Annotation } from './model';
+import { pickDisplayNumber } from './numbering';
 
 type ReadingHost = MarginNotesPlugin & {
   composeReading(selection: { file: TFile; from: number; to: number; source: string; x: number; y: number }): void;
@@ -9,6 +10,7 @@ type ReadingHost = MarginNotesPlugin & {
   highlight(file: TFile, id: string | null): void;
   revealEntry(file: TFile, id: string): Promise<void>;
   readAnnotations(file: TFile): Promise<Annotation[]>;
+  followedView(): MarkdownView | undefined;
 };
 
 type Projection = { text: string; starts: number[]; ends: number[] };
@@ -158,14 +160,14 @@ export class ReadingSupport {
     if (id) container.querySelectorAll<HTMLElement>(`.mn-reading-mark[data-mn-id="${cssEscape(id)}"]`).forEach(mark => mark.classList.add('is-highlighted'));
   }
 
-  displayNumber(file: TFile, annotation: Annotation): number | null {
-    const view = this.host.app.workspace.getLeavesOfType('markdown')
-      .map(leaf => leaf.view)
-      .find((v): v is MarkdownView => v instanceof MarkdownView && v.file?.path === file.path && v.getMode() === 'preview');
-    const visible = view?.previewMode.containerEl.querySelector<HTMLElement>(
-      `.mn-managed-footnote[data-mn-id="${CSS.escape(annotation.id)}"]`
-    );
-    return visible?.textContent ? Number(visible.textContent) : annotation.number;
+  displayNumber(file: TFile, annotation: Annotation, view: MarkdownView | undefined = this.host.followedView()): number | null {
+    if (!view || view.file?.path !== file.path) return annotation.number;
+    const mode = view.getMode();
+    const visible = mode === 'preview'
+      ? view.previewMode.containerEl.querySelector<HTMLElement>(`.mn-managed-footnote[data-mn-id="${CSS.escape(annotation.id)}"]`)
+      : null;
+    const text = visible?.textContent?.trim();
+    return pickDisplayNumber(mode, text ? Number(text) : null, annotation.number);
   }
 
   jump(file: TFile, id: string): void {
@@ -288,7 +290,9 @@ export class ReadingSupport {
     this.hovered = { file, id: annotation.id };
     this.highlight(file, annotation.id);
     const rect = anchor.getBoundingClientRect();
-    const number = this.displayNumber(file, annotation);
+    const view = this.host.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view)
+      .find((v): v is MarkdownView => v instanceof MarkdownView && v.containerEl.contains(anchor));
+    const number = this.displayNumber(file, annotation, view);
     this.host.previewAt({ ...annotation, number }, event.clientX || rect.left, event.clientY || rect.bottom);
   }
 

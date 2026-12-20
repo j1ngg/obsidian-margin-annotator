@@ -143,6 +143,7 @@ export default class MarginNotesPlugin extends Plugin {
   private sidebarOpening?: Promise<void>;
   private ownedLeaves = new Set<WorkspaceLeaf>();
   private unloaded = false;
+  private followedModeKey = '';
 
   async onload() {
     this.reading = new ReadingSupport(this);
@@ -191,6 +192,16 @@ export default class MarginNotesPlugin extends Plugin {
         void this.sidebar?.render();
       }
     }));
+    // Mode switches (Reading <-> Live Preview <-> Source) fire layout-change; re-render only when the followed view's mode changes.
+    this.registerEvent(this.app.workspace.on('layout-change', () => {
+      const view = this.activeMarkdown;
+      const key = view?.file ? `${view.file.path}|${view.getMode()}` : '';
+      if (key === this.followedModeKey) return;
+      this.followedModeKey = key;
+      void this.sidebar?.render();
+      // Reading view renumbers footnotes asynchronously after the mode switch.
+      if (view?.getMode() === 'preview') window.setTimeout(() => { if (!this.unloaded) void this.sidebar?.render(); }, 300);
+    }));
     this.registerEvent(this.app.workspace.on('editor-change', (editor, info) => {
       const view = info instanceof MarkdownView ? info : this.findView(editor, info.file);
       const file = view?.file ?? info.file;
@@ -217,6 +228,7 @@ export default class MarginNotesPlugin extends Plugin {
   displayNumber(file: TFile, annotation: Annotation) {
     return this.reading.displayNumber(file, annotation);
   }
+  followedView(): MarkdownView | undefined { return this.activeMarkdown; }
   lastMarkdownFile(): TFile | null { return this.activeMarkdown?.file ?? this.app.workspace.getActiveFile(); }
   annotationFile(annotation: Annotation): TFile | undefined { return this.annotationFiles.get(annotation.id) ?? this.lastMarkdownFile() ?? undefined; }
   fileForCodeMirror(cm: EditorView): TFile | undefined {
