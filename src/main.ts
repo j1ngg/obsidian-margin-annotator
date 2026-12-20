@@ -120,7 +120,6 @@ class AnnotationSidebar extends ItemView {
     }
     const controls = item.createDiv({ cls: 'mn-entry-controls' });
     let chosen: Color = annotation.color;
-    colorChoices(controls, annotation.color, 'mn-entry-colors', color => { chosen = color; void this.plugin.editAnnotation(file, annotation, color, annotation.text, this); });
     if (annotation.text) item.createDiv({ cls: 'mn-entry-text', text: annotation.text });
     const edit = controls.createEl('button', { text: annotation.text ? 'Edit' : 'Add note'});
     edit.addEventListener('click', event => {
@@ -128,6 +127,7 @@ class AnnotationSidebar extends ItemView {
       if (this.editing || this.contentEl.querySelector('.mn-edit-input')) { this.contentEl.querySelector<HTMLTextAreaElement>('.mn-edit-input')?.focus(); return; }
       ++this.generation;
       this.editing = { id: annotation.id, file: file.path };
+      colorChoices(item, annotation.color, 'mn-entry-colors', color => { chosen = color; });
       const input = item.createEl('textarea', { cls: 'mn-edit-input', attr: { placeholder: 'Add a note', rows: '3' } }); input.value = annotation.text;
       const actions = item.createDiv({ cls: 'mn-edit-actions' });
       const save = actions.createEl('button', { text: 'Save note', cls: 'mod-cta' });

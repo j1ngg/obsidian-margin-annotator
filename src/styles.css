@@ -67,3 +67,10 @@
   outline: 1px solid color-mix(in srgb, var(--mn-color) 48%, transparent);
   outline-offset: -1px;
 }
+/* Align the header with entry text, which is inset by the entry's hover padding. */
+.mn-sidebar .mn-sidebar-header { padding: 0 12px; }
+.mn-sidebar .mn-sidebar-header :is(h3, .mn-sidebar-title) { margin-left: 0; }
+.mn-entry > .mn-entry-colors { display: flex; gap: 8px; margin: 2px 0 0; }
+.mn-entry .mn-edit-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.mn-sidebar .mn-entry-controls { margin-left: -6px; }
+.mn-entry > .mn-entry-colors { gap: 10px; margin-top: 10px; padding-left: 2px; }
