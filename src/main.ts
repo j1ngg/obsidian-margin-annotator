@@ -194,6 +194,8 @@ export default class MarginNotesPlugin extends Plugin {
     }));
     // Mode switches (Reading <-> Live Preview <-> Source) fire layout-change; re-render only when the followed view's mode changes.
     this.registerEvent(this.app.workspace.on('layout-change', () => {
+      const current = this.app.workspace.getActiveViewOfType(MarkdownView);
+      if (current) this.activeMarkdown = current;
       const view = this.activeMarkdown;
       const key = view?.file ? `${view.file.path}|${view.getMode()}` : '';
       if (key === this.followedModeKey) return;
@@ -214,7 +216,7 @@ export default class MarginNotesPlugin extends Plugin {
       this.readCache.delete(oldPath);
       this.refreshVaultFile(file);
     }));
-    this.app.workspace.onLayoutReady(() => { if (!this.unloaded) void this.openSidebar(); });
+    this.app.workspace.onLayoutReady(() => { if (this.unloaded) return; this.activeMarkdown ??= this.app.workspace.getActiveViewOfType(MarkdownView) ?? undefined; void this.openSidebar(); });
   }
   onunload() {
     this.unloaded = true;
