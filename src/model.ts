@@ -261,6 +261,110 @@ function referenceCount(body: string, number: number): number {
   return [...body.matchAll(pattern)].length;
 }
 
+export const LINE_TAKEN_MESSAGE = 'This line already has a margin note. Edit it in the sidebar instead.';
+
+function lineIndex(body: string, offset: number): number {
+  let count = 0;
+  for (let at = body.indexOf('\n'); at >= 0 && at < offset; at = body.indexOf('\n', at + 1)) count++;
+  return count;
+}
+
+// True when any source line from `from` to `to` already holds an annotation's span.
+function lineTaken(body: string, entries: StoredAnnotation[], from: number, to: number): boolean {
+  const first = lineIndex(body, from), last = lineIndex(body, Math.max(from, to - 1));
+  return entries.some((entry) => {
+    const span = resolve(body, entry);
+    if (!span) return false;
+    return lineIndex(body, span[0]) <= last && lineIndex(body, Math.max(span[0], span[1] - 1)) >= first;
+  });
+}
+
+/** True when creating an annotation over [from, to) would hit a line that already has one. Never throws. */
+export function selectionBlocked(source: string, from: number, to: number): boolean {
+  try {
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || to > source.length) return false;
+    const { body, entries, blockStart, blockEnd } = read(source);
+    if (blockStart !== undefined && blockEnd !== undefined && to > blockStart) {
+      if (from < blockEnd) return false;
+      from -= blockEnd - blockStart;
+      to -= blockEnd - blockStart;
+    }
+    return lineTaken(body, entries, from, to);
+  } catch {
+    return false;
+  }
+}
+
+// Blank out fenced code, frontmatter and inline code (same length) so label scans skip them.
+function maskCode(body: string): string {
+  const protectedSet = protectedLines(body);
+  return body.split('\n').map((line, i) => protectedSet.has(i)
+    ? line.replace(/[^\r]/g, ' ')
+    : line.replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, (m) => ' '.repeat(m.length))).join('\n');
+}
+
+function renumberBody(body: string, entries: StoredAnnotation[]): { body: string; entries: StoredAnnotation[] } {
+  const masked = maskCode(body);
+  const refs = new Map<number, number[]>();
+  const defs = new Map<number, number[]>();
+  for (const m of masked.matchAll(/\[\^(\d+)\](?!:)/g)) refs.set(Number(m[1]), [...(refs.get(Number(m[1])) ?? []), m.index!]);
+  for (const m of masked.matchAll(/^\[\^(\d+)\]:/gm)) defs.set(Number(m[1]), [...(defs.get(Number(m[1])) ?? []), m.index!]);
+  const spans = entries.map((entry) => resolve(body, entry));
+  const used = new Map<number, number>();
+  for (const entry of entries) if (entry.number !== null) used.set(entry.number, (used.get(entry.number) ?? 0) + 1);
+  const movable: { index: number; number: number; ref: number }[] = [];
+  entries.forEach((entry, index) => {
+    const span = spans[index], n = entry.number;
+    if (!span || n === null || used.get(n) !== 1) return;
+    const where = refs.get(n);
+    if (where?.length !== 1 || where[0] !== span[1] || defs.get(n)?.length !== 1) return;
+    movable.push({ index, number: n, ref: span[1] });
+  });
+  const taken = new Set<number>([...refs.keys(), ...defs.keys(), ...used.keys()]);
+  for (const item of movable) taken.delete(item.number);
+  movable.sort((a, b) => a.ref - b.ref);
+  const edits: { at: number; end: number; text: string }[] = [];
+  const assigned = new Map<number, number>();
+  let next = 1;
+  for (const item of movable) {
+    while (taken.has(next)) next++;
+    taken.add(next);
+    assigned.set(item.index, next);
+    if (next !== item.number) {
+      const old = `[^${item.number}]`, label = `[^${next}]`;
+      edits.push({ at: item.ref, end: item.ref + old.length, text: label });
+      const def = defs.get(item.number)![0];
+      edits.push({ at: def, end: def + old.length, text: label });
+    }
+    next++;
+  }
+  if (edits.length === 0) return { body, entries };
+  edits.sort((a, b) => a.at - b.at);
+  let out = '', cursor = 0;
+  for (const edit of edits) { out += body.slice(cursor, edit.at) + edit.text; cursor = edit.end; }
+  out += body.slice(cursor);
+  const map = (pos: number) => edits.reduce((sum, edit) => edit.end <= pos ? sum + edit.text.length - (edit.end - edit.at) : sum, pos);
+  const result = entries.map((entry, index) => {
+    const span = spans[index];
+    if (!span) return entry;
+    const from = map(span[0]), to = map(span[1]);
+    return { ...entry, number: assigned.get(index) ?? entry.number, from, to, quote: out.slice(from, to), ...context(out, from, to) };
+  });
+  return { body: out, entries: result };
+}
+
+function finish(body: string, entries: StoredAnnotation[], eol: string): string {
+  const renumbered = renumberBody(body, entries);
+  return write(renumbered.body, renumbered.entries, eol);
+}
+
+/** Renumber plugin-managed footnotes so numeric labels fill gaps in document order. Native footnotes never change. */
+export function renumber(source: string): string {
+  if (!source.includes(MARKER)) return source;
+  const { body, entries, eol } = read(source);
+  return finish(body, entries, eol);
+}
+
 function newId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
   return `mn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -293,6 +397,7 @@ export function create(source: string, from: number, to: number, color: Color, t
   })) {
     fail('the selection overlaps an existing annotation; no changes were made.');
   }
+  if (lineTaken(body, entries, from, to)) fail(`${LINE_TAKEN_MESSAGE} No changes were made.`);
   const quote = body.slice(from, to);
   if (!quote.trim()) fail('select some text before annotating.');
   const number = text.trim() ? nextNumber(body) : null;
@@ -308,9 +413,9 @@ export function create(source: string, from: number, to: number, color: Color, t
     const withRef = at;
     const updated = updateDefinition(withRef, number, text, eol);
     const shifted = reanchor(entries, spans, updated, to, ref.length);
-    return write(updated, [...shifted, { ...entry, ...context(updated, from, to) }], eol);
+    return finish(updated, [...shifted, { ...entry, ...context(updated, from, to) }], eol);
   }
-  return write(at, [...reanchor(entries, spans, at, to, 0), {
+  return finish(at, [...reanchor(entries, spans, at, to, 0), {
     id: newId(), color, quote, from, to, number: null, ...context(at, from, to),
   }], eol);
 }
@@ -347,7 +452,7 @@ export function update(source: string, id: string, color: Color, text: string): 
     number = null;
   }
   entries[index] = { ...entry, color, number };
-  return write(body, reanchor(entries, spans, body, span[1], delta), eol);
+  return finish(body, reanchor(entries, spans, body, span[1], delta), eol);
 }
 
 export function remove(source: string, id: string): string {
@@ -372,5 +477,5 @@ export function remove(source: string, id: string): string {
     }
   }
   entries.splice(index, 1);
-  return write(body, reanchor(entries, spans, body, span[1], delta), eol);
+  return finish(body, reanchor(entries, spans, body, span[1], delta), eol);
 }

@@ -33,9 +33,11 @@ npm test
 
 A written annotation has a numbered Markdown reference and a definition at the bottom of the note. In Reading view, Obsidian numbers footnotes by their order on the page. Source mode shows the labels stored in the file.
 
-Each note also has one HTML comment containing passage quotes, surrounding text, positions, and colors. A color-only annotation lives entirely in that comment. Anyone who receives the Markdown file can read the comment, including text from an earlier version of the passage. Disabling the plugin leaves the file intact.
+After you add, edit, or remove an annotation, the plugin renumbers its own footnotes so the numbers have no gaps, in the order they appear. Footnotes you wrote yourself, including named ones such as `[^note]`, keep their labels, and the plugin skips their numbers. This happens in the same edit, so one undo restores the whole note.
 
-Choose a continuous passage of prose. The plugin declines overlapping selections, YAML frontmatter, and fenced code. If a passage has changed too much to locate, the plugin may no longer show its marker or let you edit the annotation. The original annotation stays in the file. For complex Markdown that cannot be selected in Reading view, use Live Preview or Source mode.
+Each note also has one HTML comment containing passage quotes, surrounding text, positions, and colors. A color-only annotation lives entirely in that comment. In Live Preview the comment is always hidden and the cursor skips over it; Source mode shows it as plain text. Anyone who receives the Markdown file can read the comment, including text from an earlier version of the passage. Disabling the plugin leaves the file intact.
+
+Choose a continuous passage of prose. The plugin declines overlapping selections, YAML frontmatter, and fenced code. Each source line (the text between line breaks) can hold one margin note, and an annotation covers every line from its start to its end. If any line you select already has a note, the plugin shows "This line already has a margin note. Edit it in the sidebar instead." and does not open the popover. Notes that already share a line keep working and are not changed. If a passage has changed too much to locate, the plugin may no longer show its marker or let you edit the annotation. The original annotation stays in the file. For complex Markdown that cannot be selected in Reading view, use Live Preview or Source mode.
 
 ## Review environment
 

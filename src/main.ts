@@ -1,7 +1,7 @@
 import { Editor, editorLivePreviewField, ItemView, MarkdownFileInfo, MarkdownView, Menu, Notice, Plugin, PluginSettingTab, Setting, TFile, WorkspaceLeaf } from 'obsidian';
-import { ChangeSet } from '@codemirror/state';
+import { ChangeSet, EditorState, Transaction } from '@codemirror/state';
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from '@codemirror/view';
-import { Annotation, Color, parse, create, update, remove } from './model';
+import { Annotation, Color, LINE_TAKEN_MESSAGE, parse, create, update, remove, selectionBlocked } from './model';
 import { ReadingSupport } from './reading';
 
 const VIEW_TYPE = 'margin-notes-sidebar';
@@ -201,6 +201,7 @@ export default class MarginNotesPlugin extends Plugin {
       if ((view?.getMode() === 'source' && editor.getSelection()) || this.reading.selection()) menu.addItem(item => item.setTitle('Annotate selection').setIcon('highlighter').onClick(() => annotate(editor, info)));
     }));
     this.registerEditorExtension(this.annotationExtension());
+    this.registerEditorExtension(hiddenMetadataExtension());
     this.registerEvent(this.app.workspace.on('file-open', file => {
       if (file instanceof TFile && file.extension === 'md') this.activeMarkdown = this.app.workspace.getActiveViewOfType(MarkdownView) ?? undefined;
       this.sidebar?.followActiveFile();
@@ -314,7 +315,7 @@ export default class MarginNotesPlugin extends Plugin {
         view.dom.addEventListener('mouseover', this.hover); view.dom.addEventListener('mouseout', this.leave);
         view.dom.addEventListener('click', this.click);
       }
-      update(update: ViewUpdate) { if (update.docChanged || update.viewportChanged || update.selectionSet || update.startState.field(editorLivePreviewField, false) !== update.state.field(editorLivePreviewField, false)) this.decorations = this.build(); }
+      update(update: ViewUpdate) { if (update.docChanged || update.viewportChanged || update.startState.field(editorLivePreviewField, false) !== update.state.field(editorLivePreviewField, false)) this.decorations = this.build(); }
       destroy() { this.view.dom.removeEventListener('mouseover', this.hover); this.view.dom.removeEventListener('mouseout', this.leave); this.view.dom.removeEventListener('click', this.click); }
       build() {
         const source = this.view.state.doc.toString();
@@ -323,21 +324,6 @@ export default class MarginNotesPlugin extends Plugin {
         if (file) for (const annotation of this.items) plugin.annotationFiles.set(annotation.id, file);
         const ranges: any[] = [];
         const live = this.view.state.field(editorLivePreviewField, false);
-        // Let users see the metadata while editing its source lines.
-        if (live) {
-          const metadata = /^<!-- obsidian-margin-notes:v1\r?\n[\s\S]*?\r?\n-->[ \t]*(?:\r?\n)?$/.exec(source.slice(source.lastIndexOf('<!-- obsidian-margin-notes:v1')));
-          if (metadata) {
-            const from = source.lastIndexOf('<!-- obsidian-margin-notes:v1');
-            if ((from === 0 || source[from - 1] === '\n') && this.view.state.selection.main.head < from) {
-              const end = from + metadata[0].trimEnd().length;
-              for (let line = this.view.state.doc.lineAt(from); line.from < end;) {
-                ranges.push(Decoration.line({ class: 'mn-metadata' }).range(line.from));
-                if (line.number === this.view.state.doc.lines) break;
-                line = this.view.state.doc.line(line.number + 1);
-              }
-            }
-          }
-        }
         const columns = new Map<number, number>();
         for (const annotation of this.items) {
           if (annotation.from < 0 || annotation.to <= annotation.from || annotation.to > source.length) continue;
@@ -370,6 +356,7 @@ export default class MarginNotesPlugin extends Plugin {
   private showPopover(editor: Editor, view: MarkdownView) {
     const pending = this.capture(editor, view);
     if (!pending) { new Notice('Select a passage first.'); return; }
+    if (selectionBlocked(pending.source, pending.from, pending.to)) { new Notice(LINE_TAKEN_MESSAGE); return; }
     this.popover?.remove();
     const pop = this.buildPopover((color, text) => this.saveEditorSelection(pending, color, text));
     this.positionPopover(pop, this.coordsFor(view, pending.from));
@@ -418,6 +405,7 @@ export default class MarginNotesPlugin extends Plugin {
   }
 
   composeReading(selection: ReadingSelection) {
+    if (selectionBlocked(selection.source, selection.from, selection.to)) { new Notice(LINE_TAKEN_MESSAGE); return; }
     this.popover?.remove();
     const pop = this.buildPopover((color, text) => {
       void this.changeFile(selection.file, current => {
@@ -524,6 +512,55 @@ class MarginNotesSettingTab extends PluginSettingTab {
       .setDesc('Show numbered citations next to annotated passages, in the sidebar, and in the hover preview. The footnotes in your notes are not affected.')
       .addToggle(toggle => toggle.setValue(this.plugin.settings.showNumbers).onChange(async value => { this.plugin.settings.showNumbers = value; this.plugin.applyNumberSetting(); await this.plugin.saveData(this.plugin.settings); }));
   }
+}
+
+// In Live Preview the metadata comment is always hidden and atomic: the cursor cannot enter it,
+// and typing or deleting next to it cannot change part of it. Source mode shows it as plain text.
+const METADATA_MARKER = '<!-- obsidian-margin-notes:v1';
+const hiddenCache = new WeakMap<object, { from: number; to: number } | null>();
+function hiddenMetadata(state: EditorState): { from: number; to: number } | null {
+  if (!state.field(editorLivePreviewField, false)) return null;
+  const doc = state.doc;
+  if (hiddenCache.has(doc)) return hiddenCache.get(doc)!;
+  const source = doc.toString();
+  const at = source.lastIndexOf(METADATA_MARKER);
+  let found: { from: number; to: number } | null = null;
+  if (at >= 0 && (at === 0 || source[at - 1] === '\n')) {
+    const block = /^<!-- obsidian-margin-notes:v1\r?\n[\s\S]*?\r?\n-->[ \t]*(?:\r?\n)?$/.exec(source.slice(at));
+    if (block) {
+      // Include the line break before the comment so the previous line's end is a clean boundary.
+      let from = at;
+      if (at > 0) from = at - (source[at - 2] === '\r' ? 2 : 1);
+      found = { from, to: at + block[0].length };
+    }
+  }
+  hiddenCache.set(doc, found);
+  return found;
+}
+function hiddenMetadataExtension() {
+  const hide = Decoration.replace({});
+  const ranges = (state: EditorState) => {
+    const range = hiddenMetadata(state);
+    return range && range.to > range.from ? Decoration.set([hide.range(range.from, range.to)]) : Decoration.none;
+  };
+  return [
+    EditorView.decorations.compute([editorLivePreviewField, 'doc'], ranges),
+    EditorView.atomicRanges.of(view => ranges(view.state)),
+    EditorState.transactionFilter.of(tr => {
+      if (!tr.docChanged) return tr;
+      const range = hiddenMetadata(tr.startState);
+      if (!range) return tr;
+      const event = tr.annotation(Transaction.userEvent);
+      if (!event || !/^(input|delete)/.test(event)) return tr;
+      let touches = false;
+      tr.changes.iterChangedRanges((fromA, toA) => {
+        const overlaps = fromA < range.to && toA > range.from;
+        const clearsAll = fromA < range.from && toA >= range.to;
+        if (overlaps && !clearsAll) touches = true;
+      });
+      return touches ? [] : tr;
+    }),
+  ];
 }
 
 class CitationWidget extends WidgetType {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { create, parse, remove, update } from '../src/model.js';
+import { LINE_TAKEN_MESSAGE, create, parse, remove, renumber, selectionBlocked, update } from '../src/model.js';
 
 function select(source: string, quote: string, occurrence = 0): [number, number] {
   let at = -1;
@@ -27,11 +27,11 @@ test('writes a native numbered footnote without changing existing citations or n
   const [from, to] = select(source, 'this line');
   const saved = create(source, from, to, 'pink', 'My note\nsecond line');
   const [annotation] = parse(saved);
-  assert.equal(annotation.number, 4);
+  assert.equal(annotation.number, 1);
   assert.equal(annotation.text, 'My note\nsecond line');
-  assert.ok(saved.includes('this line[^4].'));
+  assert.ok(saved.includes('this line[^1].'));
   assert.ok(saved.includes('[^3]: Existing note'));
-  assert.ok(saved.includes('[^4]: My note\n  second line'));
+  assert.ok(saved.includes('[^1]: My note\n  second line'));
 });
 
 test('permits adjacent native references and removes only its own citation', () => {
@@ -39,7 +39,7 @@ test('permits adjacent native references and removes only its own citation', () 
   const [from, to] = select(source, 'Claim.');
   const saved = create(source, from, to, 'neutral', 'Margin note');
   const [annotation] = parse(saved);
-  assert.equal(saved.slice(to, to + 8), '[^3][^2]');
+  assert.equal(saved.slice(to, to + 8), '[^1][^2]');
   const cleaned = remove(saved, annotation.id);
   assert.ok(cleaned.startsWith(source));
   assert.ok(cleaned.includes('[^2]: Source note'));
@@ -70,8 +70,8 @@ test('promotes a color-only annotation to a written note', () => {
   assert.ok(written.includes('thought[^1]'));
 });
 
-test('keeps multiple annotations on one line anchored after inline insertions', () => {
-  const source = 'Alpha and beta appear on one line.\n';
+test('keeps annotations on separate lines anchored after inline insertions', () => {
+  const source = 'Alpha is first.\nAnd beta appears on the next line.\n';
   const [betaFrom, betaTo] = select(source, 'beta');
   const withBeta = create(source, betaFrom, betaTo, 'green', 'Beta note');
   const [alphaFrom, alphaTo] = select(withBeta, 'Alpha');
@@ -92,7 +92,7 @@ test('keeps CRLF and unrelated markdown intact', () => {
   const saved = create(source, from, to, 'green', 'Keep this');
   assert.ok(saved.includes('\r\n'));
   assert.ok(!/(?<!\r)\n/.test(saved));
-  assert.ok(saved.includes('# Title\r\n\r\n- item with **selection[^9]**'));
+  assert.ok(saved.includes('# Title\r\n\r\n- item with **selection[^1]**'));
   assert.ok(saved.includes('[^8]: User note\r\n'));
 });
 
@@ -145,9 +145,9 @@ test('does not read or replace definitions inside fenced code', () => {
   const [from, to] = select(source, 'passage');
   const saved = create(source, from, to, 'blue', 'Real note');
   const [annotation] = parse(saved);
-  assert.equal(annotation.number, 2);
+  assert.equal(annotation.number, 1);
   assert.ok(saved.includes('```md\n[^1]: example\n```'));
-  assert.ok(saved.includes('[^2]: Real note'));
+  assert.ok(saved.includes('[^1]: Real note'));
   assert.throws(() => create(source, source.indexOf('[^1]'), source.indexOf('[^1]') + 4, 'blue', ''), /YAML or fenced code/);
 });
 
@@ -200,4 +200,143 @@ test('anchors new annotations in text appended after an existing metadata block'
   assert.ok(next.includes('A new passage[^1].'));
   for (const item of parse(next)) assert.equal(next.slice(item.from, item.to), item.quote);
   assert.throws(() => create(saved, 2, from, 'blue', 'No'), /metadata/);
+});
+
+test('rejects a second annotation on a line that already has one, even without overlap', () => {
+  const source = 'Alpha and beta appear on one line.\nSecond line here.\n';
+  const [betaFrom, betaTo] = select(source, 'beta');
+  const saved = create(source, betaFrom, betaTo, 'green', 'Beta note');
+  const [alphaFrom, alphaTo] = select(saved, 'Alpha');
+  assert.throws(() => create(saved, alphaFrom, alphaTo, 'pink', ''), /already has a margin note/);
+  assert.equal(selectionBlocked(saved, alphaFrom, alphaTo), true);
+  assert.equal(LINE_TAKEN_MESSAGE, 'This line already has a margin note. Edit it in the sidebar instead.');
+  const [lineFrom, lineTo] = select(saved, 'Second line');
+  assert.equal(selectionBlocked(saved, lineFrom, lineTo), false);
+  assert.equal(parse(create(saved, lineFrom, lineTo, 'pink', '')).length, 2);
+});
+
+test('rejects a multi-line selection that covers a line with an annotation', () => {
+  const source = 'One\nTwo words\nThree\n';
+  const [from, to] = select(source, 'words');
+  const saved = create(source, from, to, 'blue', '');
+  const reach = saved.indexOf('Two') + 1; // ends inside line 2, before the annotated word
+  assert.throws(() => create(saved, 0, reach, 'pink', ''), /already has a margin note/);
+  assert.equal(selectionBlocked(saved, 0, reach), true);
+  assert.equal(selectionBlocked(saved, 0, 3), false);
+});
+
+test('keeps files that already have two annotations on one line working', () => {
+  const body = 'one two\n';
+  const entry = (id: string, quote: string, from: number, number: number | null) => ({
+    id, color: 'blue', quote, from, to: from + quote.length, number,
+    before: body.slice(Math.max(0, from - 32), from), after: body.slice(from + quote.length, from + quote.length + 32),
+  });
+  const source = `${body}<!-- obsidian-margin-notes:v1\n${JSON.stringify([entry('a', 'one', 0, null), entry('b', 'two', 4, null)])}\n-->\n`;
+  const [one, two] = parse(source);
+  assert.equal(source.slice(one.from, one.to), 'one');
+  assert.equal(source.slice(two.from, two.to), 'two');
+  assert.equal(parse(update(source, 'a', 'green', 'Now written')).length, 2);
+  assert.equal(parse(remove(source, 'a')).length, 1);
+  assert.equal(selectionBlocked(source, 0, 3), true);
+});
+
+const managed = (source: string, quote: string, text: string, color: 'green' | 'blue' = 'green') => {
+  const at = source.indexOf(quote);
+  return create(source, at, at + quote.length, color, text);
+};
+const labels = (source: string) => [...source.slice(0, source.indexOf('<!-- obsidian-margin-notes')).matchAll(/\[\^([^\]]+)\](?!:)/g)].map((m) => m[1]);
+function assertAnchored(source: string) {
+  for (const item of parse(source)) {
+    assert.ok(item.from >= 0, `lost ${item.quote}`);
+    assert.equal(source.slice(item.from, item.to), item.quote);
+    if (item.number !== null) assert.equal(source.slice(item.to, item.to + `[^${item.number}]`.length), `[^${item.number}]`);
+  }
+}
+
+test('renumbers after removing the middle of three, in one write', () => {
+  let saved = 'First one.\nSecond one.\nThird one.\n';
+  for (const [quote, text] of [['First', 'a'], ['Second', 'b'], ['Third', 'c']]) saved = managed(saved, quote, text);
+  assert.deepEqual(labels(saved), ['1', '2', '3']);
+  const middle = parse(saved).find((a) => a.quote === 'Second')!;
+  const removed = remove(saved, middle.id);
+  assert.deepEqual(labels(removed), ['1', '2']);
+  assert.ok(removed.includes('Third[^2] one.'));
+  assert.ok(removed.includes('[^2]: c'));
+  assert.ok(!removed.includes('[^3]'));
+  assertAnchored(removed);
+  assert.deepEqual(parse(removed).map((a) => [a.number, a.text]), [[1, 'a'], [2, 'c']]);
+});
+
+test('renumbers when a written note turns back into color-only', () => {
+  let saved = 'First one.\nSecond one.\nThird one.\n';
+  for (const [quote, text] of [['First', 'a'], ['Second', 'b'], ['Third', 'c']]) saved = managed(saved, quote, text);
+  const first = parse(saved).find((a) => a.quote === 'First')!;
+  const edited = update(saved, first.id, 'green', '');
+  assert.deepEqual(labels(edited), ['1', '2']);
+  assert.deepEqual(parse(edited).map((a) => [a.quote, a.number]), [['First', null], ['Second', 1], ['Third', 2]]);
+  assertAnchored(edited);
+});
+
+test('skips numbers used by native footnotes and never edits them', () => {
+  const start = 'Native[^1] claim.\nOne two.\nThree four.\nFive six.\nNamed[^note] ref.\n\n[^1]: Native note\n[^note]: Named note\n';
+  let saved = start;
+  for (const [quote, text] of [['One', 'a'], ['Three', 'b'], ['Five', 'c']]) saved = managed(saved, quote, text);
+  assert.deepEqual(labels(saved), ['1', '2', '3', '4', 'note']);
+  const drop = parse(saved).find((a) => a.quote === 'Three')!;
+  const removed = remove(saved, drop.id);
+  assert.deepEqual(labels(removed), ['1', '2', '3', 'note']);
+  assert.ok(removed.includes('Native[^1] claim.'));
+  assert.ok(removed.includes('Named[^note] ref.'));
+  assert.ok(removed.includes('[^1]: Native note'));
+  assert.ok(removed.includes('[^note]: Named note'));
+  assert.ok(removed.includes('Five[^3] six.'));
+  assert.ok(removed.includes('[^3]: c'));
+  assertAnchored(removed);
+});
+
+test('moves a managed label from 2 digits to 1 and 1 digit to 2 with offsets kept right', () => {
+  const natives = Array.from({ length: 8 }, (_, i) => `n[^${i + 1}]`).join(' ');
+  const defs = Array.from({ length: 8 }, (_, i) => `[^${i + 1}]: native ${i + 1}`).join('\n');
+  const source = `${natives}\nAlpha text.\nBeta text.\nGamma text.\n\n${defs}\n`;
+  let saved = source;
+  for (const [quote, text] of [['Alpha', 'a'], ['Beta', 'b']]) saved = managed(saved, quote, text);
+  assert.deepEqual(parse(saved).map((a) => a.number), [9, 10]);
+  const gamma = managed(saved, 'Gamma', 'g');
+  assert.deepEqual(parse(gamma).map((a) => a.number), [9, 10, 11]);
+  const removed = remove(gamma, parse(gamma)[0].id);
+  assert.deepEqual(parse(removed).map((a) => a.number), [9, 10]);
+  assert.ok(removed.includes('Beta[^9] text.') && removed.includes('Gamma[^10] text.'));
+  assert.ok(removed.includes('[^9]: b') && removed.includes('[^10]: g'));
+  assertAnchored(removed);
+  // Force a 1 -> 2 digit move: a managed [^9] that sits after a managed [^20] must become [^10].
+  let tail = `${natives}\nAlpha text.\nBeta text.\n\n${defs}\n`;
+  tail = managed(tail, 'Alpha', 'a');
+  tail = managed(tail, 'Beta', 'b');
+  const swapped = tail.replace(/Alpha\[\^9\]/, 'Alpha[^20]').replace('[^9]: a', '[^20]: a').replace(/Beta\[\^10\]/, 'Beta[^9]').replace('[^10]: b', '[^9]: b');
+  const fixed = renumber(swapped.replace(/"number":9/, '"number":20').replace(/"number":10/, '"number":9').replace('"after":"[^9]', '"after":"[^20]').replace('"after":"[^10]', '"after":"[^9]'));
+  assert.deepEqual(parse(fixed).map((a) => a.number), [9, 10]);
+  assert.ok(fixed.includes('Alpha[^9] text.') && fixed.includes('Beta[^10] text.'));
+  assert.ok(fixed.includes('[^9]: a') && fixed.includes('[^10]: b'));
+  assertAnchored(fixed);
+});
+
+test('leaves footnote-like text in code blocks and inline code untouched', () => {
+  const source = 'Keep `[^2]` inline.\nFirst here.\nSecond here.\n\n```md\nSee [^2] and [^3]\n[^2]: code def\n[^3]: code def\n```\n';
+  let saved = managed(source, 'First', 'a');
+  saved = managed(saved, 'Second', 'b');
+  assert.deepEqual(parse(saved).map((a) => a.number), [1, 2]);
+  const removed = remove(saved, parse(saved)[0].id);
+  assert.deepEqual(parse(removed).map((a) => a.number), [1]);
+  assert.ok(removed.includes('Keep `[^2]` inline.'));
+  assert.ok(removed.includes('```md\nSee [^2] and [^3]\n[^2]: code def\n[^3]: code def\n```'));
+  assert.ok(removed.includes('Second[^1] here.'));
+  assertAnchored(removed);
+});
+
+test('renumber is idempotent on sequential labels', () => {
+  let saved = 'First one.\nSecond one.\nThird one.\n';
+  for (const [quote, text] of [['First', 'a'], ['Second', 'b'], ['Third', 'c']]) saved = managed(saved, quote, text);
+  assert.equal(renumber(saved), saved);
+  assert.equal(renumber(renumber(saved)), saved);
+  assert.equal(renumber('No metadata here.\n'), 'No metadata here.\n');
 });

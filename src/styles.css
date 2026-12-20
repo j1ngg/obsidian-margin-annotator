@@ -51,7 +51,6 @@
 .mn-preview { max-width: min(320px, calc(100vw - 16px)); max-height: min(14em, 40vh); overflow: hidden; }
 .mn-preview-note { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .theme-light :is(.mn-citation, .mn-number).mn-neutral, .theme-light .mn-neutral .mn-number { color: #686b70; }
-.markdown-source-view.is-live-preview .cm-line.mn-metadata { display: none; }
 .mn-entry { display: flex; flex-direction: column; }
 .mn-entry-controls { order: 1; }
 .mn-entry-controls button:not(.mn-color-choice) { box-shadow: none; color: var(--text-muted); background: transparent; }
