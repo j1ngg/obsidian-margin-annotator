@@ -264,7 +264,6 @@ export class ReadingSupport {
       if (sidebarNumber && this.host.app.workspace.getActiveFile()?.path === file.path) sidebarNumber.textContent = citation.textContent;
       citation.tabIndex = 0;
       citation.setAttribute('role', 'button');
-      citation.setAttribute('aria-label', `Open annotation ${citation.textContent}`);
       this.originals.set(citation, sup);
       sup.replaceWith(citation);
       citation.addEventListener('click', event => {

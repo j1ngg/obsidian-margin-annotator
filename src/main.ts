@@ -1,4 +1,4 @@
-import { Editor, editorLivePreviewField, ItemView, MarkdownFileInfo, MarkdownView, Menu, Notice, Plugin, TFile, WorkspaceLeaf } from 'obsidian';
+import { Editor, editorLivePreviewField, ItemView, MarkdownFileInfo, MarkdownView, Menu, Notice, Plugin, PluginSettingTab, Setting, TFile, WorkspaceLeaf } from 'obsidian';
 import { ChangeSet } from '@codemirror/state';
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from '@codemirror/view';
 import { Annotation, Color, parse, create, update, remove } from './model';
@@ -10,6 +10,23 @@ const COLOR_NAMES: Record<Color, string> = { neutral: 'Neutral', green: 'Green',
 type ReadingSelection = { file: TFile; from: number; to: number; source: string; x: number; y: number };
 type PendingSelection = { editor: Editor; view: MarkdownView; file: TFile; from: number; to: number; selected: string; source: string };
 
+let hiddenLabelCount = 0;
+// Accessible name without aria-label/title, which Obsidian turns into tooltips.
+function hiddenLabel(parent: HTMLElement, text: string): string {
+  const id = `mn-label-${++hiddenLabelCount}`;
+  parent.createSpan({ cls: 'mn-visually-hidden', text, attr: { id } });
+  return id;
+}
+function colorChoices(parent: HTMLElement, selected: Color, cls: string, pick: (color: Color, button: HTMLButtonElement) => void) {
+  const row = parent.createDiv({ cls: `mn-color-row ${cls}` });
+  for (const color of COLORS) {
+    const button = row.createEl('button', { cls: `mn-color-choice mn-${color}${color === selected ? ' is-selected' : ''}`, attr: { type: 'button', 'aria-pressed': String(color === selected) } });
+    button.setAttribute('aria-labelledby', hiddenLabel(button, COLOR_NAMES[color]));
+    button.addEventListener('click', event => { event.stopPropagation(); row.querySelectorAll('.is-selected').forEach(el => { el.removeClass('is-selected'); el.setAttribute('aria-pressed', 'false'); }); button.addClass('is-selected'); button.setAttribute('aria-pressed', 'true'); pick(color, button); });
+  }
+  return row;
+}
+
 class AnnotationBar extends WidgetType {
   constructor(private plugin: MarginNotesPlugin, private annotation: Annotation, private column = 0) { super(); }
   toDOM() {
@@ -17,7 +34,6 @@ class AnnotationBar extends WidgetType {
     bar.className = `mn-bar mn-${this.annotation.color}`;
     bar.dataset.mnId = this.annotation.id;
     bar.style.transform = `translateX(${-this.column * 7}px)`;
-    bar.setAttribute('aria-label', `Annotation ${this.annotation.number ?? ''}`.trim());
     bar.addEventListener('mouseenter', event => { const file = this.plugin.annotationFile(this.annotation); if (file) this.plugin.highlight(file, this.annotation.id); this.plugin.previewAt(this.annotation, event.clientX, event.clientY); });
     bar.addEventListener('mouseleave', () => { const file = this.plugin.annotationFile(this.annotation); if (file) this.plugin.highlight(file, null); this.plugin.clearPreview(); });
     bar.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); const file = this.plugin.annotationFile(this.annotation); if (file) void this.plugin.revealEntry(file, this.annotation.id); });
@@ -73,11 +89,12 @@ class AnnotationSidebar extends ItemView {
     root.empty(); root.addClass('mn-sidebar');
     const header = root.createDiv({ cls: 'mn-sidebar-header' });
     header.createEl('h3', { text: 'Margin notes' });
-    const switcher = header.createEl('select', { attr: { 'aria-label': 'Annotation scope' } });
-    switcher.createEl('option', { text: 'This note', value: 'note' });
-    switcher.createEl('option', { text: 'All notes', value: 'vault' });
-    switcher.value = this.plugin.vaultScope ? 'vault' : 'note';
-    switcher.addEventListener('change', () => { this.plugin.vaultScope = switcher.value === 'vault'; void this.render(); });
+    const switcher = header.createDiv({ cls: 'mn-scope' });
+    for (const [label, vault] of [['This note', false], ['All notes', true]] as const) {
+      const button = switcher.createEl('button', { cls: 'mn-scope-option', text: label, attr: { type: 'button', 'aria-pressed': String(this.plugin.vaultScope === vault) } });
+      if (this.plugin.vaultScope === vault) button.addClass('is-active');
+      button.addEventListener('click', () => { if (this.plugin.vaultScope === vault) return; this.plugin.vaultScope = vault; void this.render(); });
+    }
     if (!sections.length) {
       root.createEl('p', { cls: 'mn-empty', text: this.plugin.vaultScope ? 'No annotations in this vault.' : active ? 'No annotations in this note.' : 'Open a note to see its annotations.' });
       return;
@@ -93,30 +110,29 @@ class AnnotationSidebar extends ItemView {
     const item = root.createDiv({ cls: `mn-entry mn-${annotation.color}` });
     item.dataset.mnId = annotation.id; item.dataset.mnFile = file.path; item.tabIndex = 0;
     const quote = item.createDiv({ cls: 'mn-entry-quote' });
+    quote.createSpan({ cls: 'mn-swatch' });
     if (annotation.number !== null) quote.createEl('sup', { cls: 'mn-number', text: String(this.plugin.displayNumber(file, annotation)) });
-    quote.appendText(` ${annotation.quote || 'Passage not found'}`);
+    quote.appendText(annotation.quote || 'Passage not found');
     if (annotation.from < 0) {
       item.createDiv({ cls: 'mn-entry-text', text: 'Passage changed or missing.' });
       if (annotation.text) item.createDiv({ cls: 'mn-entry-text', text: annotation.text });
       return;
     }
     const controls = item.createDiv({ cls: 'mn-entry-controls' });
-    const color = controls.createEl('select', { attr: { 'aria-label': 'Annotation color', title: 'Annotation color' } });
-    for (const value of COLORS) color.createEl('option', { text: COLOR_NAMES[value], value });
-    color.value = annotation.color;
-    color.addEventListener('change', () => void this.plugin.editAnnotation(file, annotation, color.value as Color, annotation.text, this));
+    let chosen: Color = annotation.color;
+    colorChoices(controls, annotation.color, 'mn-entry-colors', color => { chosen = color; void this.plugin.editAnnotation(file, annotation, color, annotation.text, this); });
     if (annotation.text) item.createDiv({ cls: 'mn-entry-text', text: annotation.text });
-    const edit = controls.createEl('button', { text: annotation.text ? 'Edit' : 'Add note', attr: { 'aria-label': annotation.text ? 'Edit note' : 'Add note' } });
+    const edit = controls.createEl('button', { text: annotation.text ? 'Edit' : 'Add note'});
     edit.addEventListener('click', event => {
       event.stopPropagation();
       if (this.editing || this.contentEl.querySelector('.mn-edit-input')) { this.contentEl.querySelector<HTMLTextAreaElement>('.mn-edit-input')?.focus(); return; }
       ++this.generation;
       this.editing = { id: annotation.id, file: file.path };
-      const input = item.createEl('textarea', { cls: 'mn-edit-input', attr: { 'aria-label': 'Annotation note', rows: '3' } }); input.value = annotation.text;
+      const input = item.createEl('textarea', { cls: 'mn-edit-input', attr: { placeholder: 'Add a note', rows: '3' } }); input.value = annotation.text;
       const actions = item.createDiv({ cls: 'mn-edit-actions' });
       const save = actions.createEl('button', { text: 'Save note', cls: 'mod-cta' });
       const cancel = actions.createEl('button', { text: 'Cancel' });
-      save.addEventListener('click', () => { this.editing = undefined; void this.plugin.editAnnotation(file, annotation, color.value as Color, input.value, this); });
+      save.addEventListener('click', () => { this.editing = undefined; void this.plugin.editAnnotation(file, annotation, chosen, input.value, this); });
       cancel.addEventListener('click', () => { this.editing = undefined; void this.render(); });
       input.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') save.click(); if (e.key === 'Escape') cancel.click(); });
       input.focus();
@@ -133,6 +149,7 @@ class AnnotationSidebar extends ItemView {
 
 export default class MarginNotesPlugin extends Plugin {
   vaultScope = false;
+  settings = { showNumbers: false };
   private popover?: HTMLElement;
   private sidebar?: AnnotationSidebar;
   private reading!: ReadingSupport;
@@ -146,6 +163,10 @@ export default class MarginNotesPlugin extends Plugin {
   private followedModeKey = '';
 
   async onload() {
+    this.settings = { ...this.settings, ...(await this.loadData()) };
+    this.applyNumberSetting();
+    this.register(() => document.body.classList.remove('mn-hide-numbers'));
+    this.addSettingTab(new MarginNotesSettingTab(this.app, this));
     this.reading = new ReadingSupport(this);
     this.registerView(VIEW_TYPE, leaf => { this.ownedLeaves.add(leaf); return this.sidebar = new AnnotationSidebar(leaf, this); });
     const annotate = (editor: Editor, info: MarkdownView | MarkdownFileInfo) => {
@@ -345,6 +366,7 @@ export default class MarginNotesPlugin extends Plugin {
     const from = editor.posToOffset(editor.getCursor('from')), to = editor.posToOffset(editor.getCursor('to'));
     return { editor, view, file: view.file, from, to, selected, source: editor.getValue() };
   }
+  applyNumberSetting() { document.body.classList.toggle('mn-hide-numbers', !this.settings.showNumbers); }
   private showPopover(editor: Editor, view: MarkdownView) {
     const pending = this.capture(editor, view);
     if (!pending) { new Notice('Select a passage first.'); return; }
@@ -353,14 +375,10 @@ export default class MarginNotesPlugin extends Plugin {
     this.positionPopover(pop, this.coordsFor(view, pending.from));
   }
   private buildPopover(saveAnnotation: (color: Color, text: string) => void) {
-    const pop = document.createElement('div'); pop.className = 'mn-popover'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Annotate passage');
-    const colors = pop.createDiv({ cls: 'mn-color-row' });
-    for (const color of COLORS) {
-      const button = colors.createEl('button', { cls: `mn-color-choice mn-${color}`, attr: { 'aria-label': `Use ${COLOR_NAMES[color].toLowerCase()}`, title: COLOR_NAMES[color], type: 'button' } });
-      button.addEventListener('click', () => { colors.querySelector('.is-selected')?.removeClass('is-selected'); button.addClass('is-selected'); pop.dataset.color = color; });
-    }
-    colors.firstElementChild?.addClass('is-selected'); pop.dataset.color = 'neutral';
-    const note = pop.createEl('textarea', { attr: { placeholder: 'Add a note', 'aria-label': 'Annotation note', rows: '2' } });
+    const pop = document.createElement('div'); pop.className = 'mn-popover'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-labelledby', hiddenLabel(pop, 'Annotate passage'));
+    pop.dataset.color = 'neutral';
+    colorChoices(pop, 'neutral', 'mn-popover-colors', color => { pop.dataset.color = color; });
+    const note = pop.createEl('textarea', { attr: { placeholder: 'Add a note', rows: '2' } });
     const actions = pop.createDiv({ cls: 'mn-popover-actions' });
     const save = actions.createEl('button', { text: 'Save annotation', cls: 'mod-cta' }); const cancel = actions.createEl('button', { text: 'Cancel' });
     const close = () => { pop.remove(); if (this.popover === pop) this.popover = undefined; };
@@ -476,8 +494,11 @@ export default class MarginNotesPlugin extends Plugin {
     if (this.unloaded || (this.popover && !this.popover.classList.contains('mn-preview'))) return;
     if (this.popover?.classList.contains('mn-preview') && this.popover.dataset.annotationId === annotation.id) return;
     this.clearPreview(); const el = document.createElement('div'); el.className = `mn-preview mn-${annotation.color}`; el.dataset.annotationId = annotation.id;
-    if (annotation.number !== null) el.createEl('sup', { cls: 'mn-number', text: String(annotation.number) });
-    el.createDiv({ cls: 'mn-preview-quote', text: annotation.quote }); if (annotation.text) el.createDiv({ cls: 'mn-preview-note', text: annotation.text });
+    const quote = el.createDiv({ cls: 'mn-preview-quote' });
+    quote.createSpan({ cls: 'mn-swatch' });
+    if (annotation.number !== null) quote.createEl('sup', { cls: 'mn-number', text: String(annotation.number) });
+    quote.appendText(annotation.quote);
+     if (annotation.text) el.createDiv({ cls: 'mn-preview-note', text: annotation.text });
     document.body.append(el);
     const left = Math.max(8, Math.min(x + 10, innerWidth - el.offsetWidth - 8));
     const top = y + 12 + el.offsetHeight < innerHeight - 8 ? y + 12 : y - el.offsetHeight - 12;
@@ -492,6 +513,16 @@ export default class MarginNotesPlugin extends Plugin {
     if (id) document.querySelectorAll<HTMLElement>(`.mn-mark[data-mn-id="${CSS.escape(id)}"], .mn-reading-mark[data-mn-id="${CSS.escape(id)}"]`).forEach(mark => mark.addClass('is-highlighted'));
     this.forwardingHighlight = true;
     try { this.reading.highlight(file, id); } finally { this.forwardingHighlight = false; }
+  }
+}
+
+class MarginNotesSettingTab extends PluginSettingTab {
+  constructor(app: MarginNotesPlugin['app'], private plugin: MarginNotesPlugin) { super(app, plugin); }
+  display() {
+    this.containerEl.empty();
+    new Setting(this.containerEl).setName('Show citation numbers')
+      .setDesc('Show numbered citations next to annotated passages, in the sidebar, and in the hover preview. The footnotes in your notes are not affected.')
+      .addToggle(toggle => toggle.setValue(this.plugin.settings.showNumbers).onChange(async value => { this.plugin.settings.showNumbers = value; this.plugin.applyNumberSetting(); await this.plugin.saveData(this.plugin.settings); }));
   }
 }
 
