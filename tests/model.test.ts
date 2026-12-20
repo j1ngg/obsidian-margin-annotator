@@ -37,7 +37,7 @@ test('writes a native numbered footnote without changing existing citations or n
 test('permits adjacent native references and removes only its own citation', () => {
   const source = 'Claim.[^2]\n\n[^2]: Source note\n';
   const [from, to] = select(source, 'Claim.');
-  const saved = create(source, from, to, 'yellow', 'Margin note');
+  const saved = create(source, from, to, 'neutral', 'Margin note');
   const [annotation] = parse(saved);
   assert.equal(saved.slice(to, to + 8), '[^3][^2]');
   const cleaned = remove(saved, annotation.id);
@@ -48,7 +48,7 @@ test('permits adjacent native references and removes only its own citation', () 
 test('updates color and note, and removes an annotation definition cleanly', () => {
   const source = 'A selected sentence.\n';
   const [from, to] = select(source, 'selected sentence');
-  const saved = create(source, from, to, 'yellow', 'First');
+  const saved = create(source, from, to, 'neutral', 'First');
   const [annotation] = parse(saved);
   const revised = update(saved, annotation.id, 'green', 'Revised note');
   assert.equal(parse(revised)[0].color, 'green');
@@ -99,7 +99,7 @@ test('keeps CRLF and unrelated markdown intact', () => {
 test('resolves a moved unique quote and refuses an ambiguous repeated quote', () => {
   const source = 'Before the one phrase after.\n';
   const [from, to] = select(source, 'one phrase');
-  const saved = create(source, from, to, 'yellow', 'Note');
+  const saved = create(source, from, to, 'neutral', 'Note');
   const moved = saved.replace('Before the one phrase after.', 'A changed lead: one phrase after.');
   const [found] = parse(moved);
   assert.equal(moved.slice(found.from, found.to), 'one phrase');
@@ -113,7 +113,7 @@ test('resolves a moved unique quote and refuses an ambiguous repeated quote', ()
 test('rejects overlapping annotations and invalid ranges without changing source', () => {
   const source = 'Mark this passage.';
   const [from, to] = select(source, 'this passage');
-  const saved = create(source, from, to, 'yellow', '');
+  const saved = create(source, from, to, 'neutral', '');
   assert.throws(() => create(saved, from + 2, to, 'blue', ''), /overlaps/);
   assert.throws(() => create(source, -1, 4, 'blue', ''), /range is invalid/);
 });
@@ -132,7 +132,7 @@ test('does not remove a note definition that still has another citation', () => 
 test('keeps footnote ownership when surrounding text changes and refuses a repurposed citation', () => {
   const source = 'A sample of writing.\n';
   const [from, to] = select(source, 'sample');
-  const saved = create(source, from, to, 'yellow', 'Original note');
+  const saved = create(source, from, to, 'neutral', 'Original note');
   const [annotation] = parse(saved);
   const movedContext = saved.replace('A sample', 'A longer sample');
   assert.equal(parse(movedContext)[0].text, 'Original note');
@@ -160,7 +160,7 @@ test('rejects selections in YAML frontmatter', () => {
 test('escapes HTML comment delimiters in serialized annotation data', () => {
   const source = 'Arrow --> with a tail.\n';
   const [from, to] = select(source, '-->');
-  const saved = create(source, from, to, 'yellow', '');
+  const saved = create(source, from, to, 'neutral', '');
   const metadata = saved.slice(saved.indexOf('<!-- obsidian-margin-notes:v1'));
   assert.ok(metadata.includes('--\\u003e'));
   assert.equal(metadata.split('-->').length, 2, 'only the metadata closing marker may contain a literal terminator');
@@ -181,10 +181,10 @@ test('keeps trailing prose and blank lines after metadata, then writes metadata 
 test('does not add blank lines during repeated note edits', () => {
   const source = 'A sample of writing.\n';
   const [from, to] = select(source, 'sample');
-  let saved = create(source, from, to, 'yellow', 'A definition');
+  let saved = create(source, from, to, 'neutral', 'A definition');
   const initialLineCount = saved.split('\n').length;
   const [annotation] = parse(saved);
-  for (let i = 0; i < 10; i++) saved = update(saved, annotation.id, 'yellow', 'A definition');
+  for (let i = 0; i < 10; i++) saved = update(saved, annotation.id, 'neutral', 'A definition');
   assert.equal(saved.split('\n').length, initialLineCount);
 });
 

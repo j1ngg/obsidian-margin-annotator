@@ -13,3 +13,7 @@ Open the right sidebar to the current note by default. Let the reader switch to 
 ## Implementation choices for review on 2026-12-20
 
 Use unobtrusive metadata at the end of the file to locate selections. Keep native footnotes that the reader wrote separately intact. When the intended passage is ambiguous or stale, avoid writing to the wrong place. Do not change notes on open, hover, or indexing. Use a disposable vault for testing.
+
+## Visual feedback on 2026-12-20
+
+Leave more space between the vertical bar and the text in all three modes. The default bar is soft white on dark backgrounds and gray on light backgrounds. Use a 14 px gap and a thin 2 px line. The four choices are neutral, green, blue, and pink.

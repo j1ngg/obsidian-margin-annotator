@@ -1,0 +1,28 @@
+.markdown-reading-view .mn-reading-bar {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  cursor: pointer;
+  left: -16px;
+  background: var(--mn-color);
+}
+
+.markdown-reading-view :is(p, li, blockquote, h1, h2, h3, h4, h5, h6):has(> .mn-reading-bar) {
+  position: relative;
+}
+
+.markdown-reading-view .mn-reading-mark {
+  border-radius: 2px;
+}
+
+.markdown-reading-view .mn-reading-mark.is-highlighted {
+  background: color-mix(in srgb, var(--mn-color) 20%, transparent);
+}
+
+.markdown-reading-view .mn-managed-footnote {
+  vertical-align: super;
+  font-size: 0.72em;
+  line-height: 0;
+}

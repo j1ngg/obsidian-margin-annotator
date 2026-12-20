@@ -1,4 +1,4 @@
-export type Color = 'yellow' | 'green' | 'blue' | 'pink';
+export type Color = 'neutral' | 'green' | 'blue' | 'pink';
 
 export interface Annotation {
   id: string;
@@ -22,7 +22,7 @@ interface StoredAnnotation {
 }
 
 const MARKER = '<!-- obsidian-margin-notes:v1';
-const COLORS = new Set<Color>(['yellow', 'green', 'blue', 'pink']);
+const COLORS = new Set<Color>(['neutral', 'green', 'blue', 'pink']);
 const CONTEXT_SIZE = 32;
 
 function fail(message: string): never {

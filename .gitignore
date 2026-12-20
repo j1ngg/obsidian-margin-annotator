@@ -3,3 +3,4 @@ dist/
 main.js
 *.zip
 .DS_Store
+/styles.css
