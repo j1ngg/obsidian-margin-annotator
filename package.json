@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc --noEmit && node esbuild.config.mjs production",
     "dev": "node esbuild.config.mjs",
+    "package:release": "bash scripts/package-release.sh",
     "test": "tsx --test tests/*.test.ts"
   },
   "devDependencies": {
