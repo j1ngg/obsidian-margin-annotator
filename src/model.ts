@@ -21,12 +21,13 @@ interface StoredAnnotation {
   after: string;
 }
 
-const MARKER = '<!-- obsidian-margin-notes:v1';
+const MARKER = '<!-- margin-annotator:v1';
+const LEGACY_MARKER = '<!-- obsidian-margin-notes:v1';
 const COLORS = new Set<Color>(['neutral', 'green', 'blue', 'pink']);
 const CONTEXT_SIZE = 32;
 
 function fail(message: string): never {
-  throw new Error(`Margin notes: ${message}`);
+  throw new Error(`Margin Annotator: ${message}`);
 }
 
 function lineEnding(source: string): string {
@@ -35,7 +36,7 @@ function lineEnding(source: string): string {
 
 function read(source: string): { body: string; entries: StoredAnnotation[]; eol: string; blockStart?: number; blockEnd?: number } {
   const eol = lineEnding(source);
-  const markerLine = /^<!-- obsidian-margin-notes:v1\r?$/gm;
+  const markerLine = /^<!-- (?:margin-annotator|obsidian-margin-notes):v1\r?$/gm;
   const markers = [...source.matchAll(markerLine)];
   if (markers.length === 0) return { body: source, entries: [], eol };
   if (markers.length !== 1) {
@@ -178,7 +179,7 @@ function publicEntry(body: string, entry: StoredAnnotation, defs: Map<number, st
 }
 
 export function parse(source: string): Annotation[] {
-  if (!source.includes(MARKER)) return [];
+  if (!source.includes(MARKER) && !source.includes(LEGACY_MARKER)) return [];
   const { body, entries, eol, blockStart, blockEnd } = read(source);
   const defs = definitions(body, eol);
   return entries.map(entry => {
@@ -261,7 +262,7 @@ function referenceCount(body: string, number: number): number {
   return [...body.matchAll(pattern)].length;
 }
 
-export const LINE_TAKEN_MESSAGE = 'This line already has a margin note. Edit it in the sidebar instead.';
+export const LINE_TAKEN_MESSAGE = 'This line already has an annotation. Edit it in the sidebar instead.';
 
 function lineIndex(body: string, offset: number): number {
   let count = 0;
@@ -360,7 +361,7 @@ function finish(body: string, entries: StoredAnnotation[], eol: string): string 
 
 /** Renumber plugin-managed footnotes so numeric labels fill gaps in document order. Native footnotes never change. */
 export function renumber(source: string): string {
-  if (!source.includes(MARKER)) return source;
+  if (!source.includes(MARKER) && !source.includes(LEGACY_MARKER)) return source;
   const { body, entries, eol } = read(source);
   return finish(body, entries, eol);
 }
