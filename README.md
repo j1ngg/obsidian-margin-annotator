@@ -1,0 +1,46 @@
+# Margin Notes
+
+Add a colored note to a passage in Obsidian. Select text, right-click, and choose **Annotate selection**, or run the command from the command palette. Pick a color and add an optional note.
+
+## Use
+
+- A colored bar marks the passage. Hover over the bar or citation to preview the annotation and highlight the text.
+- Open **Margin Notes: Open margin notes** to see annotations from the current note or the whole vault. Hover over an entry to highlight its passage, or select it to jump back to the text.
+- Color-only annotations have no citation. To add a note later, choose **Add note** in the sidebar.
+- Each source line can have one annotation. An annotation across several lines uses each of those lines.
+- Turn on **Show citation numbers** in Settings → Margin Notes to show or hide citation numbers in the page, sidebar, and hover preview. Footnotes remain in the Markdown file either way.
+- Set a shortcut in Settings → Hotkeys by searching for **Annotate selection**.
+
+Margin Notes works in Live Preview, Reading view, and Source mode. Source mode shows the underlying Markdown.
+
+## Markdown storage
+
+Written annotations use numbered Markdown footnotes, with definitions at the end of the note. Margin Notes renumbers its own footnotes when annotations change and leaves other footnotes alone. One undo reverses an annotation change.
+
+The plugin stores passage text, nearby context, positions, colors, and annotation IDs in an HTML comment at the end of each annotated note. Live Preview hides the comment. Source mode shows it. Anyone who can read the Markdown file can read this data, including passage text. The plugin does not send note content over the network.
+
+The plugin declines overlapping selections, YAML frontmatter, fenced code, and lines that already have an annotation. If edits make a passage hard to identify, its saved annotation stays in the file and can appear as an orphan in the sidebar.
+
+## Install from a release
+
+In Obsidian, open **Settings → Community plugins**, browse for **Margin Notes**, and install it. Enable the plugin after installation.
+
+## Build
+
+```sh
+npm install
+npm run build
+npm test
+```
+
+For a release, run `npm run package:release`. Upload `main.js`, `manifest.json`, and `styles.css` from `dist/margin-annotator` to a GitHub release whose tag matches the version in `manifest.json`.
+
+## Manual install
+
+Copy `main.js`, `manifest.json`, and `styles.css` into `.obsidian/plugins/margin-annotator` in your vault. Reload Obsidian, then enable Margin Notes under **Settings → Community plugins**.
+
+If you used an earlier build installed in `.obsidian/plugins/margin-notes`, disable it and remove that old plugin folder before installing this release. Your annotations stay in your Markdown notes. Plugin settings such as citation visibility may need to be set again.
+
+## Support
+
+Report bugs or request features in the [plugin repository](https://github.com/j1ngg/obsidian-margin-notes/issues).
