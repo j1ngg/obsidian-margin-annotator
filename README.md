@@ -39,6 +39,8 @@ For a release, run `npm run package:release`. Upload `main.js`, `manifest.json`,
 
 Copy `main.js`, `manifest.json`, and `styles.css` into `.obsidian/plugins/margin-annotator` in your vault. Reload Obsidian, then enable Margin Notes under **Settings → Community plugins**.
 
+If you used an earlier build installed in `.obsidian/plugins/margin-notes`, disable it and remove that old plugin folder before installing this release. Your annotations stay in your Markdown notes. Plugin settings such as citation visibility may need to be set again.
+
 ## Support
 
 Report bugs or request features in the [plugin repository](https://github.com/j1ngg/obsidian-margin-notes/issues).
