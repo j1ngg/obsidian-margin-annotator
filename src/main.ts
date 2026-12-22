@@ -4,6 +4,7 @@ import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetTy
 import { Annotation, Color, LINE_TAKEN_MESSAGE, parse, create, update, remove, selectionBlocked } from './model';
 import { ReadingSupport } from './reading';
 
+// Keep the saved view type so existing workspaces restore their sidebar.
 const VIEW_TYPE = 'margin-notes-sidebar';
 const COLORS: Color[] = ['neutral', 'green', 'blue', 'pink'];
 const COLOR_NAMES: Record<Color, string> = { neutral: 'Neutral', green: 'Green', blue: 'Blue', pink: 'Pink' };
@@ -28,7 +29,7 @@ function colorChoices(parent: HTMLElement, selected: Color, cls: string, pick: (
 }
 
 class AnnotationBar extends WidgetType {
-  constructor(private plugin: MarginNotesPlugin, private annotation: Annotation, private column = 0) { super(); }
+  constructor(private plugin: MarginAnnotatorPlugin, private annotation: Annotation, private column = 0) { super(); }
   toDOM() {
     const bar = document.createElement('span');
     bar.className = `mn-bar mn-${this.annotation.color}`;
@@ -47,9 +48,9 @@ class AnnotationSidebar extends ItemView {
   private editing?: { id: string; file: string };
   private selectedFile?: TFile;
   private renderDone?: Promise<void>;
-  constructor(leaf: WorkspaceLeaf, private plugin: MarginNotesPlugin) { super(leaf); }
+  constructor(leaf: WorkspaceLeaf, private plugin: MarginAnnotatorPlugin) { super(leaf); }
   getViewType() { return VIEW_TYPE; }
-  getDisplayText() { return 'Margin notes'; }
+  getDisplayText() { return 'Margin Annotator'; }
   getIcon() { return 'highlighter'; }
   async onOpen() { await this.render(); }
   async onClose() { ++this.generation; this.editing = undefined; this.contentEl.empty(); }
@@ -88,7 +89,7 @@ class AnnotationSidebar extends ItemView {
     const root = this.contentEl;
     root.empty(); root.addClass('mn-sidebar');
     const header = root.createDiv({ cls: 'mn-sidebar-header' });
-    header.createEl('h3', { text: 'Margin notes' });
+    header.createEl('h3', { text: 'Margin Annotator' });
     const switcher = header.createDiv({ cls: 'mn-scope' });
     for (const [label, vault] of [['This note', false], ['All notes', true]] as const) {
       const button = switcher.createEl('button', { cls: 'mn-scope-option', text: label, attr: { type: 'button', 'aria-pressed': String(this.plugin.vaultScope === vault) } });
@@ -147,7 +148,7 @@ class AnnotationSidebar extends ItemView {
   }
 }
 
-export default class MarginNotesPlugin extends Plugin {
+export default class MarginAnnotatorPlugin extends Plugin {
   vaultScope = false;
   settings = { showNumbers: false };
   private popover?: HTMLElement;
@@ -166,7 +167,7 @@ export default class MarginNotesPlugin extends Plugin {
     this.settings = { ...this.settings, ...(await this.loadData()) };
     this.applyNumberSetting();
     this.register(() => document.body.classList.remove('mn-hide-numbers'));
-    this.addSettingTab(new MarginNotesSettingTab(this.app, this));
+    this.addSettingTab(new MarginAnnotatorSettingTab(this.app, this));
     this.reading = new ReadingSupport(this);
     this.registerView(VIEW_TYPE, leaf => { this.ownedLeaves.add(leaf); return this.sidebar = new AnnotationSidebar(leaf, this); });
     const annotate = (editor: Editor, info: MarkdownView | MarkdownFileInfo) => {
@@ -195,7 +196,8 @@ export default class MarginNotesPlugin extends Plugin {
       }
       return true;
     } });
-    this.addCommand({ id: 'open-margin-notes', name: 'Open margin notes', callback: () => void this.openSidebar() });
+    // Keep the command ID so saved hotkeys continue to work after the rename.
+    this.addCommand({ id: 'open-margin-notes', name: 'Open annotations', callback: () => void this.openSidebar() });
     this.registerEvent(this.app.workspace.on('editor-menu', (menu, editor, info) => {
       const view = info instanceof MarkdownView ? info : this.findView(editor, info.file);
       if ((view?.getMode() === 'source' && editor.getSelection()) || this.reading.selection()) menu.addItem(item => item.setTitle('Annotate selection').setIcon('highlighter').onClick(() => annotate(editor, info)));
@@ -400,7 +402,7 @@ export default class MarginNotesPlugin extends Plugin {
       return { from: cursor, to: cursor };
     });
     const scroll = editor.getScrollInfo();
-    editor.transaction({ changes: changes.map(change => ({ from: editor.offsetToPos(change.from), to: editor.offsetToPos(change.to), text: change.insert })), selections }, 'margin-notes');
+    editor.transaction({ changes: changes.map(change => ({ from: editor.offsetToPos(change.from), to: editor.offsetToPos(change.to), text: change.insert })), selections }, 'margin-annotator');
     editor.scrollTo(scroll.left, scroll.top);
   }
 
@@ -504,8 +506,8 @@ export default class MarginNotesPlugin extends Plugin {
   }
 }
 
-class MarginNotesSettingTab extends PluginSettingTab {
-  constructor(app: MarginNotesPlugin['app'], private plugin: MarginNotesPlugin) { super(app, plugin); }
+class MarginAnnotatorSettingTab extends PluginSettingTab {
+  constructor(app: MarginAnnotatorPlugin['app'], private plugin: MarginAnnotatorPlugin) { super(app, plugin); }
   display() {
     this.containerEl.empty();
     new Setting(this.containerEl).setName('Show citation numbers')
@@ -516,17 +518,17 @@ class MarginNotesSettingTab extends PluginSettingTab {
 
 // In Live Preview the metadata comment is always hidden and atomic: the cursor cannot enter it,
 // and typing or deleting next to it cannot change part of it. Source mode shows it as plain text.
-const METADATA_MARKER = '<!-- obsidian-margin-notes:v1';
+const METADATA_MARKERS = ['<!-- margin-annotator:v1', '<!-- obsidian-margin-notes:v1'];
 const hiddenCache = new WeakMap<object, { from: number; to: number } | null>();
 function hiddenMetadata(state: EditorState): { from: number; to: number } | null {
   if (!state.field(editorLivePreviewField, false)) return null;
   const doc = state.doc;
   if (hiddenCache.has(doc)) return hiddenCache.get(doc)!;
   const source = doc.toString();
-  const at = source.lastIndexOf(METADATA_MARKER);
+  const at = Math.max(...METADATA_MARKERS.map(marker => source.lastIndexOf(marker)));
   let found: { from: number; to: number } | null = null;
   if (at >= 0 && (at === 0 || source[at - 1] === '\n')) {
-    const block = /^<!-- obsidian-margin-notes:v1\r?\n[\s\S]*?\r?\n-->[ \t]*(?:\r?\n)?$/.exec(source.slice(at));
+    const block = /^<!-- (?:margin-annotator|obsidian-margin-notes):v1\r?\n[\s\S]*?\r?\n-->[ \t]*(?:\r?\n)?$/.exec(source.slice(at));
     if (block) {
       // Include the line break before the comment so the previous line's end is a clean boundary.
       let from = at;

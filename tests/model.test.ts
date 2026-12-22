@@ -18,7 +18,7 @@ test('stores color-only annotations in an end comment and reports raw JS offsets
   assert.equal(annotation.quote, '🧭 passage');
   assert.equal(annotation.number, null);
   assert.equal(annotation.text, '');
-  assert.match(saved, /<!-- obsidian-margin-notes:v1/);
+  assert.match(saved, /<!-- margin-annotator:v1/);
   assert.doesNotMatch(saved, /\[\^\d+\]/);
 });
 
@@ -161,7 +161,7 @@ test('escapes HTML comment delimiters in serialized annotation data', () => {
   const source = 'Arrow --> with a tail.\n';
   const [from, to] = select(source, '-->');
   const saved = create(source, from, to, 'neutral', '');
-  const metadata = saved.slice(saved.indexOf('<!-- obsidian-margin-notes:v1'));
+  const metadata = saved.slice(saved.indexOf('<!-- margin-annotator:v1'));
   assert.ok(metadata.includes('--\\u003e'));
   assert.equal(metadata.split('-->').length, 2, 'only the metadata closing marker may contain a literal terminator');
 });
@@ -174,7 +174,7 @@ test('keeps trailing prose and blank lines after metadata, then writes metadata 
   const appended = `${saved}\n\nUser prose after metadata\n`;
   const edited = update(appended, annotation.id, 'pink', 'Changed');
   assert.ok(edited.includes('User prose after metadata'));
-  assert.ok(edited.indexOf('User prose after metadata') < edited.indexOf('<!-- obsidian-margin-notes:v1'));
+  assert.ok(edited.indexOf('User prose after metadata') < edited.indexOf('<!-- margin-annotator:v1'));
   assert.equal(parse(`${saved}\n\n`)[0].text, 'Note');
 });
 
@@ -207,9 +207,9 @@ test('rejects a second annotation on a line that already has one, even without o
   const [betaFrom, betaTo] = select(source, 'beta');
   const saved = create(source, betaFrom, betaTo, 'green', 'Beta note');
   const [alphaFrom, alphaTo] = select(saved, 'Alpha');
-  assert.throws(() => create(saved, alphaFrom, alphaTo, 'pink', ''), /already has a margin note/);
+  assert.throws(() => create(saved, alphaFrom, alphaTo, 'pink', ''), /already has an annotation/);
   assert.equal(selectionBlocked(saved, alphaFrom, alphaTo), true);
-  assert.equal(LINE_TAKEN_MESSAGE, 'This line already has a margin note. Edit it in the sidebar instead.');
+  assert.equal(LINE_TAKEN_MESSAGE, 'This line already has an annotation. Edit it in the sidebar instead.');
   const [lineFrom, lineTo] = select(saved, 'Second line');
   assert.equal(selectionBlocked(saved, lineFrom, lineTo), false);
   assert.equal(parse(create(saved, lineFrom, lineTo, 'pink', '')).length, 2);
@@ -220,7 +220,7 @@ test('rejects a multi-line selection that covers a line with an annotation', () 
   const [from, to] = select(source, 'words');
   const saved = create(source, from, to, 'blue', '');
   const reach = saved.indexOf('Two') + 1; // ends inside line 2, before the annotated word
-  assert.throws(() => create(saved, 0, reach, 'pink', ''), /already has a margin note/);
+  assert.throws(() => create(saved, 0, reach, 'pink', ''), /already has an annotation/);
   assert.equal(selectionBlocked(saved, 0, reach), true);
   assert.equal(selectionBlocked(saved, 0, 3), false);
 });
@@ -235,7 +235,10 @@ test('keeps files that already have two annotations on one line working', () => 
   const [one, two] = parse(source);
   assert.equal(source.slice(one.from, one.to), 'one');
   assert.equal(source.slice(two.from, two.to), 'two');
-  assert.equal(parse(update(source, 'a', 'green', 'Now written')).length, 2);
+  const migrated = update(source, 'a', 'green', 'Now written');
+  assert.equal(parse(migrated).length, 2);
+  assert.ok(migrated.includes('<!-- margin-annotator:v1'));
+  assert.ok(!migrated.includes('<!-- obsidian-margin-notes:v1'));
   assert.equal(parse(remove(source, 'a')).length, 1);
   assert.equal(selectionBlocked(source, 0, 3), true);
 });
@@ -244,7 +247,7 @@ const managed = (source: string, quote: string, text: string, color: 'green' | '
   const at = source.indexOf(quote);
   return create(source, at, at + quote.length, color, text);
 };
-const labels = (source: string) => [...source.slice(0, source.indexOf('<!-- obsidian-margin-notes')).matchAll(/\[\^([^\]]+)\](?!:)/g)].map((m) => m[1]);
+const labels = (source: string) => [...source.slice(0, source.indexOf('<!-- margin-annotator')).matchAll(/\[\^([^\]]+)\](?!:)/g)].map((m) => m[1]);
 function assertAnchored(source: string) {
   for (const item of parse(source)) {
     assert.ok(item.from >= 0, `lost ${item.quote}`);

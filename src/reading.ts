@@ -1,9 +1,9 @@
 import { MarkdownPostProcessorContext, MarkdownView, Menu, TFile } from 'obsidian';
-import type MarginNotesPlugin from './main';
+import type MarginAnnotatorPlugin from './main';
 import type { Annotation } from './model';
 import { pickDisplayNumber } from './numbering';
 
-type ReadingHost = MarginNotesPlugin & {
+type ReadingHost = MarginAnnotatorPlugin & {
   composeReading(selection: { file: TFile; from: number; to: number; source: string; x: number; y: number }): void;
   previewAt(annotation: Annotation, x: number, y: number): void;
   clearPreview(): void;
@@ -111,7 +111,7 @@ export class ReadingSupport {
   private hovered: { file: TFile; id: string } | null = null;
   private originals = new WeakMap<HTMLElement, HTMLElement>();
 
-  constructor(plugin: MarginNotesPlugin) {
+  constructor(plugin: MarginAnnotatorPlugin) {
     this.host = plugin as ReadingHost;
     plugin.registerMarkdownPostProcessor((el, ctx) => { void this.decorate(el, ctx); });
     plugin.registerDomEvent(document, 'contextmenu', event => this.addSelectionMenu(event));

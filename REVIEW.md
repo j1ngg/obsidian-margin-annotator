@@ -1,4 +1,4 @@
-# Margin Notes review
+# Margin Annotator review
 
 ## First pass on 2026-12-20
 
