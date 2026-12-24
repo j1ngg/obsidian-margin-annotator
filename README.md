@@ -2,7 +2,9 @@
 
 Add a colored note to a passage in Obsidian. Select text, right-click, and choose **Annotate selection**, or run the command from the command palette. Pick a color and add an optional note.
 
-[Watch the 28-second demo](docs/media/demo.mp4) · [Light mode](docs/media/light.png) · [Dark mode](docs/media/dark.png)
+![Selecting a passage, adding an annotation, and editing it in the Obsidian sidebar](docs/media/demo.webp)
+
+[Light mode](docs/media/light.png) · [Dark mode](docs/media/dark.png)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/dark.png">
