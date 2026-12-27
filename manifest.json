@@ -1,8 +1,8 @@
 {
   "id": "margin-annotator",
   "name": "Margin Annotator",
-  "version": "0.2.0",
-  "minAppVersion": "1.5.0",
+  "version": "0.2.1",
+  "minAppVersion": "1.7.2",
   "description": "Add colored annotations to passages in your notes.",
   "author": "Jing Reyhan",
   "authorUrl": "https://github.com/j1ngg",

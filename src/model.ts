@@ -23,7 +23,7 @@ interface StoredAnnotation {
 
 const MARKER = '<!-- margin-annotator:v1';
 const LEGACY_MARKER = '<!-- obsidian-margin-notes:v1';
-const COLORS = new Set<Color>(['neutral', 'green', 'blue', 'pink']);
+const COLORS: ReadonlySet<string> = new Set(['neutral', 'green', 'blue', 'pink']);
 const CONTEXT_SIZE = 32;
 
 function fail(message: string): never {
@@ -42,7 +42,8 @@ function read(source: string): { body: string; entries: StoredAnnotation[]; eol:
   if (markers.length !== 1) {
     fail('metadata is malformed; no changes were made.');
   }
-  const blockStart = markers[0].index!;
+  const blockStart = markers[0].index;
+  if (blockStart === undefined) fail('metadata is malformed; no changes were made.');
   const contentStart = blockStart + markers[0][0].length;
   const tail = source.slice(contentStart);
   const match = tail.match(/^\r?\n([\s\S]*?)\r?\n-->((?:\r?\n)?)/);
@@ -54,24 +55,29 @@ function read(source: string): { body: string; entries: StoredAnnotation[]; eol:
     fail('metadata is unreadable; no changes were made.');
   }
   if (!Array.isArray(entries)) fail('metadata is unreadable; no changes were made.');
+  const rawEntries: unknown[] = entries;
+  const storedEntries: StoredAnnotation[] = [];
   const ids = new Set<string>();
-  for (const entry of entries) {
+  for (const entry of rawEntries) {
     if (!isStored(entry) || ids.has(entry.id)) fail('metadata is invalid; no changes were made.');
     ids.add(entry.id);
+    storedEntries.push(entry);
   }
   const blockEnd = contentStart + match[0].length;
-  return { body: source.slice(0, blockStart) + source.slice(blockEnd), entries, eol, blockStart, blockEnd };
+  return { body: source.slice(0, blockStart) + source.slice(blockEnd), entries: storedEntries, eol, blockStart, blockEnd };
 }
 
 function isStored(value: unknown): value is StoredAnnotation {
   if (!value || typeof value !== 'object') return false;
-  const item = value as Partial<StoredAnnotation>;
+  const item = value as Record<string, unknown>;
   return typeof item.id === 'string' && item.id.length > 0 &&
-    COLORS.has(item.color as Color) && typeof item.quote === 'string' &&
-    Number.isInteger(item.from) && Number.isInteger(item.to) &&
-    (item.number === null || (Number.isInteger(item.number) && (item.number as number) > 0)) &&
+    isColor(item.color) && typeof item.quote === 'string' &&
+    typeof item.from === 'number' && Number.isInteger(item.from) && typeof item.to === 'number' && Number.isInteger(item.to) &&
+    (item.number === null || (typeof item.number === 'number' && Number.isInteger(item.number) && item.number > 0)) &&
     typeof item.before === 'string' && typeof item.after === 'string';
 }
+
+function isColor(value: unknown): value is Color { return typeof value === 'string' && COLORS.has(value); }
 
 function write(body: string, entries: StoredAnnotation[], eol: string): string {
   if (entries.length === 0) return body;
@@ -301,15 +307,15 @@ function maskCode(body: string): string {
   const protectedSet = protectedLines(body);
   return body.split('\n').map((line, i) => protectedSet.has(i)
     ? line.replace(/[^\r]/g, ' ')
-    : line.replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, (m) => ' '.repeat(m.length))).join('\n');
+    : line.replace(/(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, (m) => ' '.repeat(m.length))).join('\n');
 }
 
 function renumberBody(body: string, entries: StoredAnnotation[]): { body: string; entries: StoredAnnotation[] } {
   const masked = maskCode(body);
   const refs = new Map<number, number[]>();
   const defs = new Map<number, number[]>();
-  for (const m of masked.matchAll(/\[\^(\d+)\](?!:)/g)) refs.set(Number(m[1]), [...(refs.get(Number(m[1])) ?? []), m.index!]);
-  for (const m of masked.matchAll(/^\[\^(\d+)\]:/gm)) defs.set(Number(m[1]), [...(defs.get(Number(m[1])) ?? []), m.index!]);
+  for (const m of masked.matchAll(/\[\^(\d+)\](?!:)/g)) refs.set(Number(m[1]), [...(refs.get(Number(m[1])) ?? []), m.index]);
+  for (const m of masked.matchAll(/^\[\^(\d+)\]:/gm)) defs.set(Number(m[1]), [...(defs.get(Number(m[1])) ?? []), m.index]);
   const spans = entries.map((entry) => resolve(body, entry));
   const used = new Map<number, number>();
   for (const entry of entries) if (entry.number !== null) used.set(entry.number, (used.get(entry.number) ?? 0) + 1);
@@ -367,7 +373,7 @@ export function renumber(source: string): string {
 }
 
 function newId(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   return `mn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 

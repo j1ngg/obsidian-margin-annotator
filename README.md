@@ -30,19 +30,28 @@ The plugin stores passage text, nearby context, positions, colors, and annotatio
 
 The plugin declines overlapping selections, YAML frontmatter, fenced code, and lines that already have an annotation. If edits make a passage hard to identify, its saved annotation stays in the file and can appear as an orphan in the sidebar.
 
-## Install from a release
+## What the plugin can access
 
-In Obsidian, open **Settings → Community plugins**, browse for **Margin Annotator**, and install it. Enable the plugin after installation.
+The sidebar starts with **This note**. When you choose **All notes**, the plugin lists Markdown files in your vault and reads them locally to find annotations. Switch back to **This note** to limit the sidebar to one file.
+
+In Reading view, choosing **Copy** writes the selected text to your clipboard. The plugin never reads your clipboard.
+
+## Install
+
+Until Margin Annotator is listed in Community plugins, download the three files from the [latest release](https://github.com/j1ngg/obsidian-margin-annotator/releases/latest) and follow the [manual install steps](#manual-install).
 
 ## Build
 
 ```sh
-npm install
+npm ci
+npm run lint
 npm run build
 npm test
 ```
 
-For a release, run `npm run package:release`. Upload `main.js`, `manifest.json`, and `styles.css` from `dist/margin-annotator` to a GitHub release whose tag matches the version in `manifest.json`.
+Run `npm run package:release` to lint, build, and package the plugin locally. The three release files are in `dist/margin-annotator`.
+
+Before publishing, use **Review branch** in the Obsidian Community dashboard. After merging, run the draft release workflow from `main` in GitHub Actions and enter release notes. The workflow builds the files, attests their origin, and attaches them to a draft. Check that the tag matches `manifest.json` exactly, with no `v` prefix, before publishing.
 
 ## Manual install
 

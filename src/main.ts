@@ -1,5 +1,5 @@
-import { Editor, editorLivePreviewField, ItemView, MarkdownFileInfo, MarkdownView, Menu, Notice, Plugin, PluginSettingTab, Setting, TFile, WorkspaceLeaf } from 'obsidian';
-import { ChangeSet, EditorState, Transaction } from '@codemirror/state';
+import { Editor, editorLivePreviewField, ItemView, MarkdownFileInfo, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile, WorkspaceLeaf } from 'obsidian';
+import { ChangeSet, EditorState, Range, Transaction } from '@codemirror/state';
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from '@codemirror/view';
 import { Annotation, Color, LINE_TAKEN_MESSAGE, parse, create, update, remove, selectionBlocked } from './model';
 import { ReadingSupport } from './reading';
@@ -18,6 +18,9 @@ function hiddenLabel(parent: HTMLElement, text: string): string {
   parent.createSpan({ cls: 'mn-visually-hidden', text, attr: { id } });
   return id;
 }
+function elementFrom(target: EventTarget | null): Element | null {
+  return target && 'nodeType' in target && target.nodeType === Node.ELEMENT_NODE ? target as Element : null;
+}
 function colorChoices(parent: HTMLElement, selected: Color, cls: string, pick: (color: Color, button: HTMLButtonElement) => void) {
   const row = parent.createDiv({ cls: `mn-color-row ${cls}` });
   for (const color of COLORS) {
@@ -31,10 +34,9 @@ function colorChoices(parent: HTMLElement, selected: Color, cls: string, pick: (
 class AnnotationBar extends WidgetType {
   constructor(private plugin: MarginAnnotatorPlugin, private annotation: Annotation, private column = 0) { super(); }
   toDOM() {
-    const bar = document.createElement('span');
-    bar.className = `mn-bar mn-${this.annotation.color}`;
+    const bar = createSpan({ cls: `mn-bar mn-${this.annotation.color}` });
     bar.dataset.mnId = this.annotation.id;
-    bar.style.transform = `translateX(${-this.column * 7}px)`;
+    bar.setCssProps({ '--mn-bar-offset': `${-this.column * 7}px` });
     bar.addEventListener('mouseenter', event => { const file = this.plugin.annotationFile(this.annotation); if (file) this.plugin.highlight(file, this.annotation.id); this.plugin.previewAt(this.annotation, event.clientX, event.clientY); });
     bar.addEventListener('mouseleave', () => { const file = this.plugin.annotationFile(this.annotation); if (file) this.plugin.highlight(file, null); this.plugin.clearPreview(); });
     bar.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); const file = this.plugin.annotationFile(this.annotation); if (file) void this.plugin.revealEntry(file, this.annotation.id); });
@@ -128,6 +130,7 @@ class AnnotationSidebar extends ItemView {
       if (this.editing || this.contentEl.querySelector('.mn-edit-input')) { this.contentEl.querySelector<HTMLTextAreaElement>('.mn-edit-input')?.focus(); return; }
       ++this.generation;
       this.editing = { id: annotation.id, file: file.path };
+      item.addClass('mn-is-editing');
       colorChoices(item, annotation.color, 'mn-entry-colors', color => { chosen = color; });
       const input = item.createEl('textarea', { cls: 'mn-edit-input', attr: { placeholder: 'Add a note', rows: '3' } }); input.value = annotation.text;
       const actions = item.createDiv({ cls: 'mn-edit-actions' });
@@ -141,7 +144,7 @@ class AnnotationSidebar extends ItemView {
     const removeButton = controls.createEl('button', { text: 'Remove' });
     removeButton.addEventListener('click', event => { event.stopPropagation(); void this.plugin.removeAnnotation(file, annotation, this); });
     const open = () => void this.plugin.openAnnotation(file, annotation);
-    item.addEventListener('click', event => { if (!(event.target instanceof HTMLElement && event.target.closest('button,select,textarea'))) open(); });
+    item.addEventListener('click', event => { if (!elementFrom(event.target)?.closest('button,select,textarea')) open(); });
     item.addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target === item) { event.preventDefault(); open(); } });
     item.addEventListener('mouseenter', () => this.plugin.highlight(file, annotation.id));
     item.addEventListener('mouseleave', () => this.plugin.highlight(file, null));
@@ -152,24 +155,31 @@ export default class MarginAnnotatorPlugin extends Plugin {
   vaultScope = false;
   settings = { showNumbers: false };
   private popover?: HTMLElement;
-  private sidebar?: AnnotationSidebar;
+  private get sidebar(): AnnotationSidebar | undefined {
+    return this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf => leaf.view).find((view): view is AnnotationSidebar => view instanceof AnnotationSidebar);
+  }
   private reading!: ReadingSupport;
   private activeMarkdown?: MarkdownView;
   private readCache = new Map<string, { mtime: number; annotations: Annotation[] }>();
   private annotationFiles = new Map<string, TFile>();
   private forwardingHighlight = false;
   private sidebarOpening?: Promise<void>;
-  private ownedLeaves = new Set<WorkspaceLeaf>();
   private unloaded = false;
   private followedModeKey = '';
 
   async onload() {
-    this.settings = { ...this.settings, ...(await this.loadData()) };
+    const saved: unknown = await this.loadData();
+    if (saved && typeof saved === 'object' && 'showNumbers' in saved && typeof saved.showNumbers === 'boolean') this.settings.showNumbers = saved.showNumbers;
     this.applyNumberSetting();
-    this.register(() => document.body.classList.remove('mn-hide-numbers'));
+    this.registerEvent(this.app.workspace.on('window-open', (_, win) => {
+      win.document.body.classList.toggle('mn-hide-numbers', !this.settings.showNumbers);
+    }));
+    this.register(() => {
+      for (const doc of this.workspaceDocuments()) doc.body.classList.remove('mn-hide-numbers');
+    });
     this.addSettingTab(new MarginAnnotatorSettingTab(this.app, this));
     this.reading = new ReadingSupport(this);
-    this.registerView(VIEW_TYPE, leaf => { this.ownedLeaves.add(leaf); return this.sidebar = new AnnotationSidebar(leaf, this); });
+    this.registerView(VIEW_TYPE, leaf => new AnnotationSidebar(leaf, this));
     const annotate = (editor: Editor, info: MarkdownView | MarkdownFileInfo) => {
       const view = info instanceof MarkdownView ? info : this.findView(editor, info.file);
       if (!view || view.getMode() !== 'source') {
@@ -202,7 +212,7 @@ export default class MarginAnnotatorPlugin extends Plugin {
       const view = info instanceof MarkdownView ? info : this.findView(editor, info.file);
       if ((view?.getMode() === 'source' && editor.getSelection()) || this.reading.selection()) menu.addItem(item => item.setTitle('Annotate selection').setIcon('highlighter').onClick(() => annotate(editor, info)));
     }));
-    this.registerEditorExtension(this.annotationExtension());
+    this.registerEditorExtension(MarginAnnotatorPlugin.annotationExtension(this));
     this.registerEditorExtension(hiddenMetadataExtension());
     this.registerEvent(this.app.workspace.on('file-open', file => {
       if (file instanceof TFile && file.extension === 'md') this.activeMarkdown = this.app.workspace.getActiveViewOfType(MarkdownView) ?? undefined;
@@ -245,9 +255,8 @@ export default class MarginAnnotatorPlugin extends Plugin {
   onunload() {
     this.unloaded = true;
     this.popover?.remove(); this.popover = undefined;
-    document.querySelectorAll('.mn-mark.is-highlighted').forEach(mark => mark.classList.remove('is-highlighted'));
-    for (const leaf of this.ownedLeaves) leaf.detach();
-    this.ownedLeaves.clear(); this.sidebar = undefined;
+    activeDocument.querySelectorAll('.mn-mark.is-highlighted').forEach(mark => mark.classList.remove('is-highlighted'));
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) leaf.detach();
     this.readCache.clear(); this.annotationFiles.clear();
   }
 
@@ -264,7 +273,7 @@ export default class MarginAnnotatorPlugin extends Plugin {
   }
   private findView(editor: Editor, file?: TFile | null) {
     if (this.activeMarkdown?.getMode() === 'source' && this.activeMarkdown.editor === editor && (!file || this.activeMarkdown.file?.path === file.path)) return this.activeMarkdown;
-    return this.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(view => view instanceof MarkdownView && view.getMode() === 'source' && view.editor === editor && (!file || view.file?.path === file.path)) as MarkdownView | undefined;
+    return this.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find((view): view is MarkdownView => view instanceof MarkdownView && view.getMode() === 'source' && view.editor === editor && (!file || view.file?.path === file.path));
   }
   private sourceView(file: TFile): MarkdownView | undefined {
     const views = this.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view)
@@ -281,12 +290,11 @@ export default class MarginAnnotatorPlugin extends Plugin {
     void this.sidebar?.render();
   }
 
-  private annotationExtension() {
-    const plugin = this;
+  private static annotationExtension(plugin: MarginAnnotatorPlugin) {
     return ViewPlugin.fromClass(class {
       decorations: DecorationSet;
       private hover = (event: MouseEvent) => {
-        const target = event.target instanceof Element ? event.target : null;
+        const target = elementFrom(event.target);
         const marked = target?.closest<HTMLElement>('.mn-bar[data-mn-id], .mn-citation[data-mn-id]');
         const id = marked?.dataset.mnId;
         if (!id) return;
@@ -298,14 +306,14 @@ export default class MarginAnnotatorPlugin extends Plugin {
         }
       };
       private leave = (event: MouseEvent) => {
-        const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+        const next = elementFrom(event.relatedTarget);
         if (!next?.closest('.mn-bar, .mn-citation')) {
           const file = plugin.fileForCodeMirror(this.view); if (file) plugin.highlight(file, null);
           plugin.clearPreview();
         }
       };
       private click = (event: MouseEvent) => {
-        const target = event.target instanceof Element ? event.target.closest<HTMLElement>('.mn-citation[data-mn-id]') : null;
+        const target = elementFrom(event.target)?.closest<HTMLElement>('.mn-citation[data-mn-id]') ?? null;
         if (!target) return;
         const file = plugin.fileForCodeMirror(this.view), id = target.dataset.mnId;
         const annotation = this.items.find(item => item.id === id);
@@ -324,7 +332,7 @@ export default class MarginAnnotatorPlugin extends Plugin {
         try { this.items = parse(source); } catch { this.items = []; return Decoration.none; }
         const file = plugin.fileForCodeMirror(this.view);
         if (file) for (const annotation of this.items) plugin.annotationFiles.set(annotation.id, file);
-        const ranges: any[] = [];
+        const ranges: Range<Decoration>[] = [];
         const live = this.view.state.field(editorLivePreviewField, false);
         const columns = new Map<number, number>();
         for (const annotation of this.items) {
@@ -354,7 +362,14 @@ export default class MarginAnnotatorPlugin extends Plugin {
     const from = editor.posToOffset(editor.getCursor('from')), to = editor.posToOffset(editor.getCursor('to'));
     return { editor, view, file: view.file, from, to, selected, source: editor.getValue() };
   }
-  applyNumberSetting() { document.body.classList.toggle('mn-hide-numbers', !this.settings.showNumbers); }
+  workspaceDocuments() {
+    const docs = new Set([activeDocument]);
+    this.app.workspace.iterateAllLeaves(leaf => { docs.add(leaf.view.containerEl.ownerDocument); });
+    return docs;
+  }
+  applyNumberSetting() {
+    for (const doc of this.workspaceDocuments()) doc.body.classList.toggle('mn-hide-numbers', !this.settings.showNumbers);
+  }
   private showPopover(editor: Editor, view: MarkdownView) {
     const pending = this.capture(editor, view);
     if (!pending) { new Notice('Select a passage first.'); return; }
@@ -364,21 +379,21 @@ export default class MarginAnnotatorPlugin extends Plugin {
     this.positionPopover(pop, this.coordsFor(view, pending.from));
   }
   private buildPopover(saveAnnotation: (color: Color, text: string) => void) {
-    const pop = document.createElement('div'); pop.className = 'mn-popover'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-labelledby', hiddenLabel(pop, 'Annotate passage'));
-    pop.dataset.color = 'neutral';
-    colorChoices(pop, 'neutral', 'mn-popover-colors', color => { pop.dataset.color = color; });
+    const pop = activeDocument.body.createDiv({ cls: 'mn-popover', attr: { role: 'dialog' } }); pop.setAttribute('aria-labelledby', hiddenLabel(pop, 'Annotate passage'));
+    let selectedColor: Color = 'neutral';
+    colorChoices(pop, selectedColor, 'mn-popover-colors', color => { selectedColor = color; });
     const note = pop.createEl('textarea', { attr: { placeholder: 'Add a note', rows: '2' } });
     const actions = pop.createDiv({ cls: 'mn-popover-actions' });
     const save = actions.createEl('button', { text: 'Save annotation', cls: 'mod-cta' }); const cancel = actions.createEl('button', { text: 'Cancel' });
     const close = () => { pop.remove(); if (this.popover === pop) this.popover = undefined; };
     cancel.addEventListener('click', close);
-    save.addEventListener('click', () => { saveAnnotation(pop.dataset.color as Color, note.value); close(); });
+    save.addEventListener('click', () => { saveAnnotation(selectedColor, note.value); close(); });
     pop.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); close(); } if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); save.click(); } });
-    document.body.append(pop); this.popover = pop; note.focus(); return pop;
+    this.popover = pop; note.focus(); return pop;
   }
   private positionPopover(pop: HTMLElement, coords?: { left: number; bottom: number }) {
-    if (coords) { pop.style.left = `${Math.max(8, Math.min(coords.left, innerWidth - 290))}px`; pop.style.top = `${Math.max(8, Math.min(coords.bottom + 8, innerHeight - 190))}px`; }
-    else { pop.style.left = '50%'; pop.style.top = '30%'; }
+    if (coords) pop.setCssProps({ '--mn-left': `${Math.max(8, Math.min(coords.left, activeWindow.innerWidth - 290))}px`, '--mn-top': `${Math.max(8, Math.min(coords.bottom + 8, activeWindow.innerHeight - 190))}px` });
+    else pop.addClass('mn-popover-centered');
   }
   private coordsFor(view: MarkdownView, offset: number) {
     const cm = view.editor as Editor & { cm?: EditorView };
@@ -442,11 +457,14 @@ export default class MarginAnnotatorPlugin extends Plugin {
     if (!leaf) leaf = this.app.workspace.getRightLeaf(false);
     if (!leaf || this.unloaded) return;
     if (leaf.view.getViewType() !== VIEW_TYPE) await leaf.setViewState({ type: VIEW_TYPE, active: false });
-    if (this.unloaded) { if (this.ownedLeaves.has(leaf)) leaf.detach(); return; }
-    this.sidebar = leaf.view instanceof AnnotationSidebar ? leaf.view : this.sidebar;
-    await this.app.workspace.revealLeaf(leaf); await this.sidebar?.render();
+    if (this.unloaded) return;
+    await this.app.workspace.revealLeaf(leaf);
+    if (!this.unloaded && leaf.view instanceof AnnotationSidebar) await leaf.view.render();
   }
-  async revealEntry(file: TFile, id: string) { await this.openSidebar(); await this.sidebar?.focusEntry(file, id); }
+  async revealEntry(file: TFile, id: string) {
+    await this.openSidebar();
+    if (!this.unloaded) await this.sidebar?.focusEntry(file, id);
+  }
   private assertCurrent(source: string, snapshot: Annotation) {
     const current = parse(source).find(annotation => annotation.id === snapshot.id);
     if (!current || current.text !== snapshot.text || current.color !== snapshot.color || current.quote !== snapshot.quote) {
@@ -483,24 +501,22 @@ export default class MarginAnnotatorPlugin extends Plugin {
   previewAt(annotation: Annotation, x: number, y: number) {
     if (this.unloaded || (this.popover && !this.popover.classList.contains('mn-preview'))) return;
     if (this.popover?.classList.contains('mn-preview') && this.popover.dataset.annotationId === annotation.id) return;
-    this.clearPreview(); const el = document.createElement('div'); el.className = `mn-preview mn-${annotation.color}`; el.dataset.annotationId = annotation.id;
+    this.clearPreview(); const el = activeDocument.body.createDiv({ cls: `mn-preview mn-${annotation.color}` }); el.dataset.annotationId = annotation.id;
     const quote = el.createDiv({ cls: 'mn-preview-quote' });
     quote.createSpan({ cls: 'mn-swatch' });
     if (annotation.number !== null) quote.createEl('sup', { cls: 'mn-number', text: String(annotation.number) });
     quote.appendText(annotation.quote);
-     if (annotation.text) el.createDiv({ cls: 'mn-preview-note', text: annotation.text });
-    document.body.append(el);
-    const left = Math.max(8, Math.min(x + 10, innerWidth - el.offsetWidth - 8));
-    const top = y + 12 + el.offsetHeight < innerHeight - 8 ? y + 12 : y - el.offsetHeight - 12;
-    el.style.left = `${left}px`;
-    el.style.top = `${Math.max(8, top)}px`;
+    if (annotation.text) el.createDiv({ cls: 'mn-preview-note', text: annotation.text });
+    const left = Math.max(8, Math.min(x + 10, activeWindow.innerWidth - el.offsetWidth - 8));
+    const top = y + 12 + el.offsetHeight < activeWindow.innerHeight - 8 ? y + 12 : y - el.offsetHeight - 12;
+    el.setCssProps({ '--mn-left': `${left}px`, '--mn-top': `${Math.max(8, top)}px` });
     this.popover = el;
   }
   clearPreview() { if (this.popover?.classList.contains('mn-preview')) { this.popover.remove(); this.popover = undefined; } }
   highlight(file: TFile, id: string | null) {
     if (this.forwardingHighlight) return;
-    document.querySelectorAll<HTMLElement>('.mn-mark.is-highlighted, .mn-reading-mark.is-highlighted').forEach(mark => mark.removeClass('is-highlighted'));
-    if (id) document.querySelectorAll<HTMLElement>(`.mn-mark[data-mn-id="${CSS.escape(id)}"], .mn-reading-mark[data-mn-id="${CSS.escape(id)}"]`).forEach(mark => mark.addClass('is-highlighted'));
+    activeDocument.querySelectorAll<HTMLElement>('.mn-mark.is-highlighted, .mn-reading-mark.is-highlighted').forEach(mark => mark.removeClass('is-highlighted'));
+    if (id) activeDocument.querySelectorAll<HTMLElement>(`.mn-mark[data-mn-id="${CSS.escape(id)}"], .mn-reading-mark[data-mn-id="${CSS.escape(id)}"]`).forEach(mark => mark.addClass('is-highlighted'));
     this.forwardingHighlight = true;
     try { this.reading.highlight(file, id); } finally { this.forwardingHighlight = false; }
   }
@@ -508,11 +524,20 @@ export default class MarginAnnotatorPlugin extends Plugin {
 
 class MarginAnnotatorSettingTab extends PluginSettingTab {
   constructor(app: MarginAnnotatorPlugin['app'], private plugin: MarginAnnotatorPlugin) { super(app, plugin); }
+  async setControlValue(key: string, value: unknown) {
+    if (key !== 'showNumbers' || typeof value !== 'boolean') return;
+    this.plugin.settings.showNumbers = value;
+    this.plugin.applyNumberSetting();
+    await this.plugin.saveData(this.plugin.settings);
+  }
+  getSettingDefinitions() {
+    return [{ name: 'Show citation numbers', desc: 'Show numbered citations next to annotated passages, in the sidebar, and in the hover preview. The footnotes in your notes are not affected.', control: { type: 'toggle' as const, key: 'showNumbers', defaultValue: false } }];
+  }
   display() {
     this.containerEl.empty();
     new Setting(this.containerEl).setName('Show citation numbers')
       .setDesc('Show numbered citations next to annotated passages, in the sidebar, and in the hover preview. The footnotes in your notes are not affected.')
-      .addToggle(toggle => toggle.setValue(this.plugin.settings.showNumbers).onChange(async value => { this.plugin.settings.showNumbers = value; this.plugin.applyNumberSetting(); await this.plugin.saveData(this.plugin.settings); }));
+      .addToggle(toggle => toggle.setValue(this.plugin.settings.showNumbers).onChange(value => this.setControlValue('showNumbers', value)));
   }
 }
 
@@ -567,7 +592,7 @@ function hiddenMetadataExtension() {
 
 class CitationWidget extends WidgetType {
   constructor(private annotation: Annotation) { super(); }
-  toDOM() { const sup = document.createElement('sup'); sup.className = `mn-citation mn-${this.annotation.color}`; sup.dataset.mnId = this.annotation.id; sup.textContent = String(this.annotation.number); return sup; }
+  toDOM() { const sup = createEl('sup', { cls: `mn-citation mn-${this.annotation.color}`, text: String(this.annotation.number) }); sup.dataset.mnId = this.annotation.id; return sup; }
 }
 
 // 2026-12-20: Keep untouched lines out of the transaction, then trim each
