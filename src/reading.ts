@@ -1,17 +1,7 @@
-import { MarkdownPostProcessorContext, MarkdownView, Menu, TFile } from 'obsidian';
+import { Component, MarkdownPostProcessorContext, MarkdownView, Menu, TFile } from 'obsidian';
 import type MarginAnnotatorPlugin from './main';
 import type { Annotation } from './model';
 import { pickDisplayNumber } from './numbering';
-
-type ReadingHost = MarginAnnotatorPlugin & {
-  composeReading(selection: { file: TFile; from: number; to: number; source: string; x: number; y: number }): void;
-  previewAt(annotation: Annotation, x: number, y: number): void;
-  clearPreview(): void;
-  highlight(file: TFile, id: string | null): void;
-  revealEntry(file: TFile, id: string): Promise<void>;
-  readAnnotations(file: TFile): Promise<Annotation[]>;
-  followedView(): MarkdownView | undefined;
-};
 
 type Projection = { text: string; starts: number[]; ends: number[] };
 type ReadingSelection = { file: TFile; from: number; to: number; source: string; text: string; x: number; y: number };
@@ -54,6 +44,12 @@ function projection(markdown: string): Projection {
 
 function normalized(value: string): string { return value.replace(/\s+/g, ' ').trim(); }
 
+function elementFrom(node: Node): Element | null { return node.nodeType === Node.ELEMENT_NODE ? node as Element : null; }
+function textNodeFrom(node: Node): Text | null { return node.nodeType === Node.TEXT_NODE ? node as Text : null; }
+function elementFromTarget(target: EventTarget | null): Element | null {
+  return target && 'nodeType' in target && target.nodeType === Node.ELEMENT_NODE ? target as Element : null;
+}
+
 function findAtOffset(proj: Projection, quote: string, expected: number): [number, number] | null {
   const needle = normalized(quote);
   const chars: number[] = [];
@@ -85,21 +81,22 @@ function selectedText(range: Range): string {
 }
 
 function renderedText(container: Element): string {
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+  const walker = container.ownerDocument.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
     acceptNode: node => node.parentElement?.closest('script,style,pre,.footnotes,.footnote-ref,.mn-citation,.mn-reading-bar') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   });
   let text = '';
-  while (walker.nextNode()) text += (walker.currentNode as Text).data;
+  while (walker.nextNode()) { const node = textNodeFrom(walker.currentNode); if (node) text += node.data; }
   return text;
 }
 
 function textOffset(container: Element, node: Node, offset: number): number | null {
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+  const walker = container.ownerDocument.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
     acceptNode: candidate => candidate.parentElement?.closest('script,style,pre,.footnotes,.footnote-ref,.mn-citation,.mn-reading-bar') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   });
   let length = 0;
   while (walker.nextNode()) {
-    const current = walker.currentNode as Text;
+    const current = textNodeFrom(walker.currentNode);
+    if (!current) continue;
     if (current === node) return length + Math.min(offset, current.length);
     length += current.length;
   }
@@ -107,14 +104,27 @@ function textOffset(container: Element, node: Node, offset: number): number | nu
 }
 
 export class ReadingSupport {
-  private host: ReadingHost;
+  private host: MarginAnnotatorPlugin;
   private hovered: { file: TFile; id: string } | null = null;
   private originals = new WeakMap<HTMLElement, HTMLElement>();
 
   constructor(plugin: MarginAnnotatorPlugin) {
-    this.host = plugin as ReadingHost;
+    this.host = plugin;
     plugin.registerMarkdownPostProcessor((el, ctx) => { void this.decorate(el, ctx); });
-    plugin.registerDomEvent(document, 'contextmenu', event => this.addSelectionMenu(event));
+    const listeners = new WeakMap<Document, Component>();
+    const listen = (doc: Document) => {
+      if (listeners.has(doc)) return;
+      const listener = plugin.addChild(new Component());
+      listener.registerDomEvent(doc, 'contextmenu', event => this.addSelectionMenu(event));
+      listeners.set(doc, listener);
+    };
+    for (const doc of plugin.workspaceDocuments()) listen(doc);
+    plugin.registerEvent(plugin.app.workspace.on('window-open', (_, win) => listen(win.document)));
+    plugin.registerEvent(plugin.app.workspace.on('window-close', (_, win) => {
+      const listener = listeners.get(win.document);
+      if (listener) plugin.removeChild(listener);
+      listeners.delete(win.document);
+    }));
     plugin.register(() => this.restoreCitations());
   }
 
@@ -122,10 +132,11 @@ export class ReadingSupport {
     const active = this.host.app.workspace.getActiveViewOfType(MarkdownView);
     if (!active?.file) return null;
     const view = active;
-    const sel = window.getSelection();
+    const sel = view.containerEl.ownerDocument.getSelection();
     if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
     const range = sel.getRangeAt(0);
-    const root = range.commonAncestorContainer instanceof Element ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
+    const rootNode = range.commonAncestorContainer;
+    const root = elementFrom(rootNode) ?? rootNode.parentElement;
     const content = root?.closest<HTMLElement>('.markdown-reading-view');
     if (!content || !view.previewMode.containerEl.contains(content) || content.closest('.markdown-embed')) return null;
     const selected = normalized(selectedText(range));
@@ -184,7 +195,8 @@ export class ReadingSupport {
 
   private addSelectionMenu(event: MouseEvent): void {
     const target = event.target;
-    if (!(target instanceof Element) || !target.closest('.markdown-reading-view')) return;
+    const element = elementFromTarget(target);
+    if (!element?.closest('.markdown-reading-view')) return;
     const selection = this.selection();
     if (!selection) return;
     event.preventDefault();
@@ -233,11 +245,11 @@ export class ReadingSupport {
       .filter(block => normalized(block.textContent ?? '').includes(quote));
     if (candidates.length !== 1) return;
     const block = candidates[0];
-    const bar = document.createElement('span');
-    bar.className = `mn-reading-bar mn-${annotation.color}`;
+    const bar = createSpan({ cls: `mn-reading-bar mn-${annotation.color}` });
     bar.dataset.mnId = annotation.id;
     bar.setAttribute('aria-hidden', 'true');
-    bar.style.left = `${-16 - block.querySelectorAll(':scope > .mn-reading-bar').length * 7}px`;
+    bar.setCssProps({ '--mn-reading-left': `${-16 - block.querySelectorAll(':scope > .mn-reading-bar').length * 7}px` });
+    block.addClass('mn-has-reading-bar');
     block.prepend(bar);
     bar.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); void this.host.revealEntry(file, annotation.id); });
     bar.addEventListener('mouseenter', event => this.enter(annotation, file, bar, event));
@@ -253,14 +265,14 @@ export class ReadingSupport {
       const sup = ref.closest('sup');
       if (!sup) continue;
       // Obsidian owns the native hover listeners. Keep its node intact for unload.
-      const citation = document.createElement('sup');
+      const citation = createEl('sup');
       citation.className = `mn-citation mn-managed-footnote mn-${annotation.color}`;
       citation.dataset.mnId = annotation.id;
       // Match the order Obsidian displays at the foot of this page. Source
       // labels identify the annotation even when the reader sees a different number.
       citation.textContent = ref.textContent?.match(/^\[?(\d+)\]?$/)?.[1] ?? label;
       citation.id = sup.id;
-      const sidebarNumber = document.querySelector<HTMLElement>(`.mn-entry[data-mn-id="${CSS.escape(annotation.id)}"] .mn-number`);
+      const sidebarNumber = activeDocument.querySelector<HTMLElement>(`.mn-entry[data-mn-id="${CSS.escape(annotation.id)}"] .mn-number`);
       if (sidebarNumber && this.host.app.workspace.getActiveFile()?.path === file.path) sidebarNumber.textContent = citation.textContent;
       citation.tabIndex = 0;
       citation.setAttribute('role', 'button');
@@ -303,12 +315,16 @@ export class ReadingSupport {
   }
 
   private restoreCitations(): void {
-    document.querySelectorAll<HTMLElement>('.mn-managed-footnote').forEach(citation => {
+    for (const doc of this.host.workspaceDocuments()) this.restoreDocument(doc);
+  }
+
+  private restoreDocument(doc: Document) {
+    doc.querySelectorAll<HTMLElement>('.mn-managed-footnote').forEach(citation => {
       const sup = this.originals.get(citation);
       if (sup) citation.replaceWith(sup);
     });
-    document.querySelectorAll('.markdown-reading-view .mn-reading-bar').forEach(el => el.remove());
-    document.querySelectorAll('.markdown-reading-view .mn-reading-mark').forEach(el => el.replaceWith(...Array.from(el.childNodes)));
+    doc.querySelectorAll('.markdown-reading-view .mn-reading-bar').forEach(el => { el.closest('.mn-has-reading-bar')?.removeClass('mn-has-reading-bar'); el.remove(); });
+    doc.querySelectorAll('.markdown-reading-view .mn-reading-mark').forEach(el => el.replaceWith(...Array.from(el.childNodes)));
   }
 }
 
@@ -330,12 +346,12 @@ function rangeForQuote(container: HTMLElement, quote: string, expectedOffset?: n
   const results: { range: Range; distance: number }[] = [];
   let blockOffset = 0;
   for (const block of blocks) {
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
+    const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
       acceptNode: node => node.parentElement?.closest('script,style,pre,.footnotes') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     });
     const nodes: Text[] = [];
     let full = '';
-    while (walker.nextNode()) { const node = walker.currentNode as Text; nodes.push(node); full += node.data; }
+    while (walker.nextNode()) { const node = textNodeFrom(walker.currentNode); if (!node) continue; nodes.push(node); full += node.data; }
     const positions: number[] = [];
     let normalizedFull = '', spacing = false;
     for (let i = 0; i < full.length; i++) {
@@ -355,7 +371,7 @@ function rangeForQuote(container: HTMLElement, quote: string, expectedOffset?: n
         cursor = next;
       }
       if (start && end) {
-        const range = document.createRange();
+        const range = block.ownerDocument.createRange();
         range.setStart(start.node, start.offset); range.setEnd(end.node, end.offset);
         results.push({ range, distance: expectedOffset === undefined ? results.length : Math.abs(blockOffset + first - expectedOffset) });
       }
@@ -369,21 +385,22 @@ function rangeForQuote(container: HTMLElement, quote: string, expectedOffset?: n
 }
 
 function markRange(range: Range, annotation: Annotation): void {
-  const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
-  const nodes: Text[] = range.commonAncestorContainer instanceof Text && range.intersectsNode(range.commonAncestorContainer)
-    ? [range.commonAncestorContainer] : [];
+  const walker = (range.commonAncestorContainer.ownerDocument ?? activeDocument).createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+  const rootText = textNodeFrom(range.commonAncestorContainer);
+  const nodes: Text[] = rootText && range.intersectsNode(rootText) ? [rootText] : [];
   while (walker.nextNode()) {
-    const node = walker.currentNode as Text;
+    const node = textNodeFrom(walker.currentNode);
+    if (!node) continue;
     if (range.intersectsNode(node) && node.data.length) nodes.push(node);
   }
   for (const node of nodes) {
     const from = node === range.startContainer ? range.startOffset : 0;
     const to = node === range.endContainer ? range.endOffset : node.length;
     if (to <= from) continue;
-    const mark = document.createElement('span');
+    const mark = createSpan();
     mark.className = `mn-reading-mark mn-${annotation.color}`;
     mark.dataset.mnId = annotation.id;
-    const segment = document.createRange();
+    const segment = node.ownerDocument.createRange();
     segment.setStart(node, from); segment.setEnd(node, to);
     try { segment.surroundContents(mark); } catch { /* Ignore a renderer-owned node that cannot be split safely. */ }
   }

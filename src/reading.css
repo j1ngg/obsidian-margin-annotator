@@ -5,11 +5,11 @@
   bottom: 0;
   width: 2px;
   cursor: pointer;
-  left: -16px;
+  left: var(--mn-reading-left, -16px);
   background: var(--mn-color);
 }
 
-.markdown-reading-view :is(p, li, blockquote, h1, h2, h3, h4, h5, h6):has(> .mn-reading-bar) {
+.markdown-reading-view .mn-has-reading-bar {
   position: relative;
 }
 

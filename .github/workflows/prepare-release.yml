@@ -1,0 +1,72 @@
+name: Prepare release draft
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: Release notes for the draft
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Package release
+        run: npm run package:release
+
+      - name: Validate release notes and read version
+        id: release
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          if [[ -z "${RELEASE_NOTES//[[:space:]]/}" ]]; then
+            echo "Release notes must not be empty or whitespace only." >&2
+            exit 1
+          fi
+          version="$(node -p 'JSON.parse(require("node:fs").readFileSync("manifest.json", "utf8")).version')"
+          printf 'tag=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Attest release files
+        uses: actions/attest-build-provenance@46a583fd92dfbf46b772907a9740f888f4324bb9 # v3.1.0
+        with:
+          subject-path: |
+            dist/margin-annotator/main.js
+            dist/margin-annotator/manifest.json
+            dist/margin-annotator/styles.css
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "$RELEASE_TAG" \
+            --notes "$RELEASE_NOTES" \
+            dist/margin-annotator/main.js \
+            dist/margin-annotator/manifest.json \
+            dist/margin-annotator/styles.css

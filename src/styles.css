@@ -6,12 +6,13 @@
 
 .mn-mark { border-radius: 2px; transition: background-color 100ms ease; }
 .mn-mark.is-highlighted { background: color-mix(in srgb, var(--mn-color) 27%, transparent); }
-.mn-bar { display: inline-block; position: relative; width: 2px; height: 1.15em; margin-left: -16px; margin-right: 14px; vertical-align: text-bottom; border-radius: 2px; background: var(--mn-color); cursor: pointer; }
+.mn-bar { display: inline-block; position: relative; width: 2px; height: 1.15em; margin-left: -16px; margin-right: 14px; vertical-align: text-bottom; border-radius: 2px; background: var(--mn-color); cursor: pointer; transform: translateX(var(--mn-bar-offset, 0px)); }
 .mn-citation { display: inline; vertical-align: super; padding: 0 2px; color: var(--mn-color); font-size: .72em; line-height: 1; cursor: pointer; }
 .mn-citation:hover { text-decoration: underline; }
 .mn-number { margin-right: 3px; color: var(--mn-color); font-size: .8em; font-weight: 650; }
 
-.mn-popover, .mn-preview { position: fixed; z-index: var(--layer-popover); width: 270px; max-width: calc(100vw - 16px); padding: 10px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-s); color: var(--text-normal); }
+.mn-popover, .mn-preview { position: fixed; left: var(--mn-left); top: var(--mn-top); z-index: var(--layer-popover); width: 270px; max-width: calc(100vw - 16px); padding: 10px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-s); color: var(--text-normal); }
+.mn-popover-centered { left: 50%; top: 30%; }
 .mn-color-row { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; }
 .mn-color-choice, .mn-popover button.mn-color-choice, .mn-entry button.mn-color-choice { box-shadow: none; flex: none; width: 18px; height: 18px; min-height: 0; padding: 0; border: 1px solid color-mix(in srgb, var(--mn-color) 60%, var(--background-modifier-border)); border-radius: 4px; background: var(--mn-color); cursor: pointer; }
 .mn-entry-colors .mn-color-choice, .mn-entry button.mn-color-choice { width: 14px; height: 14px; border-radius: 3px; }
@@ -56,7 +57,7 @@
 .mn-entry-controls button:not(.mn-color-choice) { box-shadow: none; color: var(--text-muted); background: transparent; }
 .mn-entry-controls button:not(.mn-color-choice):is(:hover, :focus-visible) { color: var(--text-normal); background: var(--background-modifier-hover); }
 .mn-entry-controls button:focus-visible { outline: 2px solid var(--interactive-accent); }
-.mn-entry:has(.mn-edit-input) :is(.mn-entry-text, .mn-entry-controls) { display: none; }
+.mn-entry.mn-is-editing :is(.mn-entry-text, .mn-entry-controls) { display: none; }
 .mn-preview-quote { overflow-wrap: anywhere; }
 .mn-preview-note { overflow-wrap: anywhere; }
 .mn-sidebar .mn-entry { margin-bottom: 12px; }
